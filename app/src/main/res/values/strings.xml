@@ -1,0 +1,77 @@
+<resources>
+    <string name="app_name">AR Arena</string>
+    <string name="launch_tagline">TACTICAL LAN COMBAT</string>
+    <string name="launch_subtitle">LIVE CAMERA • WI-FI &amp; HOTSPOT • UP TO 12 PLAYERS</string>
+    <string name="launch_enter">PLAY</string>
+
+    <string name="menu_title">AR ARENA</string>
+    <string name="menu_host_match">CREATE ROOM</string>
+    <string name="menu_join_match">JOIN ROOM</string>
+    <string name="menu_solo_practice">CALIBRATION LAB</string>
+    <string name="menu_settings">SETTINGS</string>
+    <string name="menu_callsign">CALLSIGN</string>
+
+    <string name="mode_1v1">1 vs 1</string>
+    <string name="mode_2v2">2 vs 2</string>
+    <string name="mode_4v4">4 vs 4</string>
+    <string name="mode_custom">CUSTOM</string>
+    <string name="mode_custom_desc">Up to 12 players • Flexible teams</string>
+
+    <string name="lobby_title">ROOM LOBBY</string>
+    <string name="lobby_room_code">ROOM CODE</string>
+    <string name="lobby_join_by_code">ENTER CODE OR HOST IP</string>
+    <string name="lobby_scanning">Scanning local Wi-Fi / Hotspot…</string>
+    <string name="lobby_no_rooms">No LAN rooms discovered yet. Host a match or enter a room code.</string>
+    <string name="lobby_start_match">DEPLOY TO ARENA</string>
+    <string name="lobby_waiting_host">WAITING FOR HOST TO DEPLOY…</string>
+    <string name="lobby_team_alpha">ALPHA</string>
+    <string name="lobby_team_omega">OMEGA</string>
+    <string name="lobby_add_ai_note">Local LAN • Zero Internet</string>
+
+    <string name="ar_calibration_title">AR CALIBRATION</string>
+    <string name="ar_calibration_live">LIVE CAMERA AR</string>
+    <string name="ar_calibration_sim">SIMULATED AR</string>
+    <string name="ar_calibration_hint">Aim at an open flat area, align the reticle, and tap Lock Arena Anchor.</string>
+    <string name="ar_calibration_lock">LOCK ARENA ANCHOR</string>
+    <string name="ar_calibration_skip">USE SIMULATED AR</string>
+    <string name="ar_permission_title">CAMERA ACCESS</string>
+    <string name="ar_permission_body">AR Arena uses your rear camera to project live holographic fighters, arena cover, and projectiles onto your real-world space. You can also play anytime in Simulated AR mode.</string>
+    <string name="ar_permission_grant">ENABLE CAMERA</string>
+    <string name="ar_permission_sim">SIMULATED AR MODE</string>
+
+    <string name="hud_paused">PAUSED</string>
+    <string name="hud_resume">RESUME</string>
+    <string name="hud_recalibrate">RECALIBRATE AR</string>
+    <string name="hud_leave_match">LEAVE MATCH</string>
+    <string name="hud_fire">FIRE</string>
+    <string name="hud_pulse">PULSE</string>
+    <string name="hud_shield">SHIELD</string>
+    <string name="hud_reload">RELOAD</string>
+    <string name="hud_interact">CAPTURE</string>
+    <string name="hud_emote">TAUNT</string>
+    <string name="hud_respawning">RESPAWNING</string>
+
+    <string name="result_victory">VICTORY</string>
+    <string name="result_defeat">DEFEAT</string>
+    <string name="result_draw">DRAW</string>
+    <string name="result_return_lobby">RETURN TO LOBBY</string>
+    <string name="result_main_menu">MAIN MENU</string>
+    <string name="result_scoreboard">MATCH SCOREBOARD</string>
+
+    <string name="settings_title">SETTINGS</string>
+    <string name="settings_player_name">Player Callsign</string>
+    <string name="settings_sim_ar">Simulated AR Mode</string>
+    <string name="settings_gyro">Gyroscope AR Tracking</string>
+    <string name="settings_haptics">Tactical Haptics</string>
+    <string name="settings_sensitivity">Look Sensitivity</string>
+    <string name="settings_show_hitboxes">Show Arena Perimeter Grid</string>
+    <string name="settings_close">DONE</string>
+    <string name="settings_ar_status_heading">Device Sensor &amp; AR Status</string>
+
+    <string name="error_empty_code">Enter a room code or host IP address.</string>
+    <string name="error_host_unreachable">Could not reach host on local network. Verify both devices share the same Wi-Fi or Hotspot.</string>
+    <string name="error_room_full">Room has reached the 12-player maximum.</string>
+    <string name="error_camera_unavailable">Rear camera unavailable — switched to Simulated AR mode.</string>
+    <string name="status_reconnecting">Reconnecting to host…</string>
+    <string name="status_host_migrated">Host changed — syncing match state…</string>
+</resources>

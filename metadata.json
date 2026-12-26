@@ -1,0 +1,6 @@
+{
+  "name": "AR Arena",
+  "description": "Real-time landscape Augmented Reality LAN multiplayer arena combat game with CameraX tracking, Simulated AR fallback, local Wi-Fi/Hotspot rooms for up to 12 players, and futuristic tactical HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
