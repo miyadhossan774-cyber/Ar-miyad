@@ -1,11 +1,13 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,11 +31,13 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,19 +51,20 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 import com.example.R
+import com.example.model.ArenaBackground
 import com.example.model.GameMode
 import com.example.model.GameUiState
+import com.example.model.PlayerActionAnim
+import com.example.ui.components.ArenaBackgroundBackdrop
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TacticalButton
 import com.example.ui.components.TacticalPanel
+import com.example.ui.components.drawAnimeCharacter
 import com.example.ui.theme.AlphaCyan
 import com.example.ui.theme.ArenaPanel
 import com.example.ui.theme.ArenaVoid
@@ -68,29 +73,23 @@ import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.OmegaCoral
+import kotlin.math.PI
 
 @Composable
-fun HeroBackdrop(modifier: Modifier = Modifier) {
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_arena_hero)
-    } else null
+fun HeroBackdrop(
+    background: ArenaBackground = ArenaBackground.CYBER_CITY,
+    modifier: Modifier = Modifier,
+) {
     Box(modifier = modifier.fillMaxSize().background(ArenaVoid)) {
-        AsyncImage(
-            model = R.drawable.img_arena_hero,
-            contentDescription = null,
-            placeholder = previewPainter,
-            error = previewPainter,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
+        ArenaBackgroundBackdrop(background = background)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
                         listOf(
-                            ArenaVoid.copy(alpha = 0.88f),
-                            ArenaVoid.copy(alpha = 0.56f),
+                            ArenaVoid.copy(alpha = 0.84f),
+                            ArenaVoid.copy(alpha = 0.45f),
                             ArenaVoid.copy(alpha = 0.82f),
                         ),
                     ),
@@ -102,9 +101,9 @@ fun HeroBackdrop(modifier: Modifier = Modifier) {
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            ArenaVoid.copy(alpha = 0.65f),
+                            ArenaVoid.copy(alpha = 0.6f),
                             Color.Transparent,
-                            ArenaVoid.copy(alpha = 0.85f),
+                            ArenaVoid.copy(alpha = 0.82f),
                         ),
                     ),
                 ),
@@ -114,11 +113,12 @@ fun HeroBackdrop(modifier: Modifier = Modifier) {
 
 @Composable
 fun LaunchScreen(
+    background: ArenaBackground,
     onEnter: () -> Unit,
 ) {
     val infinite = rememberInfiniteTransition(label = "launch_glow")
     val pulseAlpha by infinite.animateFloat(
-        initialValue = 0.65f,
+        initialValue = 0.68f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             tween(1100, easing = FastOutSlowInEasing),
@@ -128,7 +128,7 @@ fun LaunchScreen(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        HeroBackdrop()
+        HeroBackdrop(background = background)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -142,8 +142,8 @@ fun LaunchScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusPill("LANDSCAPE AR", AlphaCyan)
-                StatusPill("LAN • NO INTERNET NEEDED", HealthGreen, icon = Icons.Default.Wifi)
+                StatusPill("ANIME ARENA • NO CAMERA", AlphaCyan)
+                StatusPill("LAN • WI-FI & HOTSPOT", HealthGreen, icon = Icons.Default.Wifi)
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -163,7 +163,7 @@ fun LaunchScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "LIVE CAMERA  •  WI-FI & HOTSPOT  •  UP TO 12 PLAYERS",
+                    text = "6 MAPS  •  CUSTOM ANIME HEROES  •  HEADSHOT 200 HP",
                     style = MaterialTheme.typography.labelMedium,
                     color = AlphaCyan,
                     maxLines = 1,
@@ -189,60 +189,68 @@ fun MainMenuScreen(
     state: GameUiState,
     onCreateRoom: () -> Unit,
     onJoinRoom: () -> Unit,
-    onCalibrationLab: () -> Unit,
+    onSoloArena: () -> Unit,
+    onOpenCustomize: () -> Unit,
+    onOpenBackgrounds: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val avatarPreview = if (LocalInspectionMode.current) painterResource(R.drawable.img_avatar_alpha) else null
+    val infinite = rememberInfiniteTransition(label = "menu_hero")
+    val animPhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "phase",
+    )
+
     Box(modifier = Modifier.fillMaxSize()) {
-        HeroBackdrop()
+        HeroBackdrop(background = state.activeBackground)
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 24.dp, vertical = 14.dp),
+                .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Identity Bar
+            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(
-                        model = R.drawable.img_avatar_alpha,
-                        contentDescription = "Player avatar",
-                        placeholder = avatarPreview,
-                        error = avatarPreview,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CutCornerShape(8.dp))
-                            .border(1.5.dp, AlphaCyan, CutCornerShape(8.dp)),
+                Column {
+                    Text(
+                        text = state.settings.playerName,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = InkPrimary,
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = state.settings.playerName,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = InkPrimary,
-                        )
-                        Text(
-                            text = "IP ${state.localIpAddress}  •  ${if (state.settings.simulatedAr) "SIM AR" else "CAM AR"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AlphaCyan,
-                        )
-                    }
+                    Text(
+                        text = "MAP: ${state.activeBackground.displayName}  •  IP ${state.localIpAddress}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AlphaCyan,
+                    )
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StatusPill(
-                        label = if (state.arTelemetry.isArCoreInstalled) "ARCORE READY" else "SENSOR AR",
-                        dotColor = if (state.arTelemetry.isArCoreInstalled) HealthGreen else BeaconGold,
+                        label = "MAPS",
+                        dotColor = BeaconGold,
+                        icon = Icons.Default.Image,
+                        onClick = onOpenBackgrounds,
+                        modifier = Modifier.testTag("menu_backgrounds_pill"),
+                    )
+                    StatusPill(
+                        label = "OUTFIT",
+                        dotColor = HealthGreen,
+                        icon = Icons.Default.Checkroom,
+                        onClick = onOpenCustomize,
+                        modifier = Modifier.testTag("menu_customize_pill"),
                     )
                     IconButton(
                         onClick = onOpenSettings,
@@ -257,48 +265,53 @@ fun MainMenuScreen(
                 }
             }
 
-            // Asymmetric Landscape Content Row
+            // Center Row: Live Animated Custom Anime Fighter + Action Buttons
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(
-                    modifier = Modifier.weight(1.1f),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "TACTICAL MULTIPLAYER",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = OmegaCoral,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "AR ARENA",
-                        style = MaterialTheme.typography.displayLarge,
-                        color = InkPrimary,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Project live holographic cover, energy beacons, and opposing squads onto your room over local Wi-Fi or Mobile Hotspot.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = InkSecondary,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
+                // Live Custom Character Showcase
                 Column(
                     modifier = Modifier
                         .weight(0.95f)
+                        .fillMaxHeight()
+                        .clickable(onClick = onOpenCustomize),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Canvas(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        val unit = (size.minDimension * 0.42f).coerceIn(54f, 122f)
+                        drawAnimeCharacter(
+                            appearance = state.settings.appearance,
+                            animState = PlayerActionAnim.IDLE,
+                            cx = size.width * 0.5f,
+                            cy = size.height * 0.54f,
+                            unit = unit,
+                            phase = animPhase,
+                            teamRingColor = AlphaCyan,
+                        )
+                    }
+                    Text(
+                        text = "${state.settings.appearance.outfit.displayName} • ${state.settings.appearance.hairStyle.displayName}  (TAP TO CUSTOMIZE)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BeaconGold,
+                        maxLines = 1,
+                    )
+                }
+
+                // Main Actions
+                Column(
+                    modifier = Modifier
+                        .weight(1.05f)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
                 ) {
                     TacticalButton(
-                        text = "CREATE ROOM",
+                        text = "CREATE ROOM (LAN)",
                         onClick = onCreateRoom,
                         icon = Icons.Default.AddCircle,
                         accent = AlphaCyan,
@@ -313,31 +326,45 @@ fun MainMenuScreen(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "menu_join_room_button",
                     )
-                    TacticalButton(
-                        text = "CALIBRATION LAB",
-                        onClick = onCalibrationLab,
-                        icon = Icons.Default.CenterFocusStrong,
-                        accent = BeaconGold,
-                        filled = false,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        testTag = "menu_lab_button",
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        TacticalButton(
+                            text = "SOLO PLAY",
+                            onClick = onSoloArena,
+                            icon = Icons.Default.SportsEsports,
+                            accent = HealthGreen,
+                            filled = false,
+                            modifier = Modifier.weight(1f),
+                            testTag = "menu_solo_button",
+                        )
+                        TacticalButton(
+                            text = "CUSTOMIZE",
+                            onClick = onOpenCustomize,
+                            icon = Icons.Default.Checkroom,
+                            accent = BeaconGold,
+                            filled = false,
+                            modifier = Modifier.weight(1f),
+                            testTag = "menu_customize_button",
+                        )
+                    }
                 }
             }
 
-            // Footer Quick Hints
+            // Footer Damage & Mode Strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "1v1  •  2v2  •  4v4  •  CUSTOM (12 MAX)",
+                    text = "HEADSHOT: 200 HP KO  •  BODY: 30  •  ARM / LEG: 25",
                     style = MaterialTheme.typography.labelSmall,
-                    color = InkSecondary,
+                    color = BeaconGold,
                 )
                 Text(
-                    text = "HP 200  •  UDP/TCP LAN SYNC",
+                    text = "1v1  •  2v2  •  4v4  •  CUSTOM (12 MAX)",
                     style = MaterialTheme.typography.labelSmall,
                     color = InkSecondary,
                 )
@@ -348,11 +375,12 @@ fun MainMenuScreen(
 
 @Composable
 fun ModeSelectScreen(
+    background: ArenaBackground,
     onSelectMode: (GameMode) -> Unit,
     onBack: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        HeroBackdrop()
+        HeroBackdrop(background = background)
         Column(
             modifier = Modifier
                 .fillMaxSize()

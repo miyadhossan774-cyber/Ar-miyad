@@ -18,9 +18,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.manager.GameManager
 import com.example.model.GameScreen
-import com.example.ui.screens.ArCalibrationScreen
-import com.example.ui.screens.ArPermissionScreen
+import com.example.ui.screens.BackgroundSelectScreen
+import com.example.ui.screens.CharacterCustomizeScreen
 import com.example.ui.screens.GameplayHudScreen
+import com.example.ui.screens.InGameBackgroundPickerDialog
 import com.example.ui.screens.LaunchScreen
 import com.example.ui.screens.LobbyBrowserScreen
 import com.example.ui.screens.MainMenuScreen
@@ -73,16 +74,20 @@ fun ArArenaApp(gameManager: GameManager) {
 
     when (state.screen) {
         GameScreen.LAUNCH -> LaunchScreen(
+            background = state.activeBackground,
             onEnter = { gameManager.enterMainMenuFromLaunch() },
         )
         GameScreen.MAIN_MENU -> MainMenuScreen(
             state = state,
             onCreateRoom = { gameManager.navigateTo(GameScreen.MODE_SELECT) },
             onJoinRoom = { gameManager.navigateTo(GameScreen.LOBBY_BROWSER) },
-            onCalibrationLab = { gameManager.startCalibrationLab() },
+            onSoloArena = { gameManager.startSoloArena() },
+            onOpenCustomize = { gameManager.openCustomizer() },
+            onOpenBackgrounds = { gameManager.openBackgroundSelector() },
             onOpenSettings = { gameManager.setSettingsDialogVisible(true) },
         )
         GameScreen.MODE_SELECT -> ModeSelectScreen(
+            background = state.activeBackground,
             onSelectMode = { gameManager.selectModeAndCreateRoom(it) },
             onBack = { gameManager.handleBack() },
         )
@@ -95,20 +100,21 @@ fun ArArenaApp(gameManager: GameManager) {
         GameScreen.ROOM_LOBBY -> RoomLobbyScreen(
             state = state,
             onSwitchTeam = { gameManager.switchLocalTeam(it) },
+            onOpenCustomize = { gameManager.openCustomizer() },
+            onOpenBackgroundSelect = { gameManager.openBackgroundSelector() },
             onStartOrReady = { gameManager.requestStartMatch() },
             onLeave = { gameManager.leaveRoomToMenu() },
         )
-        GameScreen.AR_PERMISSION -> ArPermissionScreen(
-            onPermissionResult = { gameManager.onCameraPermissionResult(it) },
-            onUseSimulatedAr = { gameManager.selectSimulatedArModeAndCalibrate() },
-        )
-        GameScreen.AR_CALIBRATION -> ArCalibrationScreen(
+        GameScreen.CUSTOMIZE -> CharacterCustomizeScreen(
             state = state,
-            cameraManager = gameManager.cameraManager,
-            onStreamStateChanged = { gameManager.onCameraStreamStateChanged(it) },
-            onCameraError = { gameManager.onCameraError(it) },
-            onLockAnchor = { gameManager.lockArAnchorAndContinue() },
-            onSwitchSimulated = { gameManager.selectSimulatedArModeAndCalibrate() },
+            onSaveAppearance = { gameManager.saveAppearance(it) },
+            onBack = { gameManager.handleBack() },
+        )
+        GameScreen.BACKGROUND_SELECT -> BackgroundSelectScreen(
+            selectedBackground = state.activeBackground,
+            isHostOrSolo = state.canChangeBackground,
+            onSelectBackground = { gameManager.selectBackground(it) },
+            onBack = { gameManager.handleBack() },
         )
         GameScreen.WAITING_FOR_PLAYERS -> WaitingForPlayersScreen(
             state = state,
@@ -116,26 +122,27 @@ fun ArArenaApp(gameManager: GameManager) {
         )
         GameScreen.GAMEPLAY -> GameplayHudScreen(
             state = state,
-            cameraManager = gameManager.cameraManager,
             onJoystickMove = { x, y -> gameManager.setJoystickInput(x, y) },
             onTouchLookDelta = { dx, dy -> gameManager.onTouchLookDelta(dx, dy) },
             onFire = { gameManager.fireWeapon() },
             onPulse = { gameManager.firePulseAbility() },
             onShield = { gameManager.activateShield() },
             onReload = { gameManager.triggerReload() },
+            onJump = { gameManager.triggerJump() },
             onInteractBeacon = { gameManager.triggerInteractBeacon() },
             onEmote = { gameManager.triggerEmote() },
             onTogglePause = { gameManager.setPaused(!state.isPaused) },
             onTogglePlayerList = { gameManager.setPlayerListVisible(!state.showPlayerListOverlay) },
+            onOpenMapPicker = { gameManager.setInGameMapPickerVisible(true) },
+            onOpenCustomize = { gameManager.openCustomizer() },
             onOpenSettings = { gameManager.setSettingsDialogVisible(true) },
-            onRecalibrate = { gameManager.beginArSetupFlow(GameScreen.GAMEPLAY) },
+            onRecenterView = { gameManager.recenterCameraView() },
             onLeaveMatch = { gameManager.leaveRoomToMenu() },
-            onStreamStateChanged = { gameManager.onCameraStreamStateChanged(it) },
-            onCameraError = { gameManager.onCameraError(it) },
         )
         GameScreen.MATCH_RESULT -> MatchResultScreen(
             state = state,
             onReturnToLobby = { gameManager.returnToLobby() },
+            onPlayAgainSolo = { gameManager.startSoloArena() },
             onMainMenu = { gameManager.leaveRoomToMenu() },
         )
     }
@@ -144,7 +151,17 @@ fun ArArenaApp(gameManager: GameManager) {
         SettingsDialog(
             state = state,
             onSave = { gameManager.updateSettings(it) },
+            onOpenCustomize = { gameManager.openCustomizer() },
+            onOpenBackgrounds = { gameManager.openBackgroundSelector() },
             onDismiss = { gameManager.setSettingsDialogVisible(false) },
+        )
+    }
+
+    if (state.showMapPickerInGame) {
+        InGameBackgroundPickerDialog(
+            selectedBackground = state.activeBackground,
+            onSelect = { gameManager.selectBackground(it) },
+            onDismiss = { gameManager.setInGameMapPickerVisible(false) },
         )
     }
 }

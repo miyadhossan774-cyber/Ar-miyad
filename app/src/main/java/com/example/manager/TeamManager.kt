@@ -41,8 +41,8 @@ class TeamManager {
     }
 
     fun computeSpawnPose(team: Team, slotIndex: Int): Triple<Float, Float, Float> {
-        val spreadX = ((slotIndex % 6) - 2.5f) * 2.2f
-        val zOffset = if (team == Team.ALPHA) -9.5f else 9.5f
+        val spreadX = ((slotIndex % 6) - 2.5f) * 3.4f
+        val zOffset = if (team == Team.ALPHA) -20.5f else 20.5f
         val yaw = if (team == Team.ALPHA) 0f else 180f
         return Triple(spreadX, zOffset, yaw)
     }

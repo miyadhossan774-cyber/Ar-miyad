@@ -6,11 +6,134 @@ enum class GameScreen {
     MODE_SELECT,
     LOBBY_BROWSER,
     ROOM_LOBBY,
-    AR_PERMISSION,
-    AR_CALIBRATION,
+    CUSTOMIZE,
+    BACKGROUND_SELECT,
     WAITING_FOR_PLAYERS,
     GAMEPLAY,
     MATCH_RESULT,
+}
+
+enum class ArenaBackground(
+    val displayName: String,
+    val subtitle: String,
+    val gridColorHex: Long,
+    val skyTintHex: Long,
+    val floorTintHex: Long,
+    val isProcedural: Boolean = false,
+) {
+    CYBER_CITY(
+        displayName = "CYBER CITY",
+        subtitle = "Neon Rooftop Skyline",
+        gridColorHex = 0xFF00E5FF,
+        skyTintHex = 0x33040B1A,
+        floorTintHex = 0x66040A18,
+    ),
+    DESERT_RUINS(
+        displayName = "DESERT CANYON",
+        subtitle = "Sunset Sandstone Arena",
+        gridColorHex = 0xFFFFB74D,
+        skyTintHex = 0x22261004,
+        floorTintHex = 0x55221208,
+    ),
+    ARCTIC_BASE(
+        displayName = "ARCTIC AURORA",
+        subtitle = "Glacier Research Deck",
+        gridColorHex = 0xFF5BF5D4,
+        skyTintHex = 0x22041522,
+        floorTintHex = 0x55061B2A,
+    ),
+    TWILIGHT_ARENA(
+        displayName = "TWILIGHT DECK",
+        subtitle = "Holographic Courtyard",
+        gridColorHex = 0xFF38BDF8,
+        skyTintHex = 0x33050A14,
+        floorTintHex = 0x66060D1E,
+    ),
+    INDUSTRIAL_VAULT(
+        displayName = "STEEL VAULT",
+        subtitle = "Night Training Bay",
+        gridColorHex = 0xFF22E58B,
+        skyTintHex = 0x33040914,
+        floorTintHex = 0x66060C18,
+    ),
+    NEON_MATRIX(
+        displayName = "NEON MATRIX",
+        subtitle = "Synthwave Grid Realm",
+        gridColorHex = 0xFFFF4DA6,
+        skyTintHex = 0xFF0A0320,
+        floorTintHex = 0xFF16042E,
+        isProcedural = true,
+    ),
+}
+
+enum class OutfitStyle(val displayName: String, val tag: String) {
+    RONIN("RONIN", "Samurai Coat"),
+    STRIKER("STRIKER", "Tactical Suit"),
+    VALKYRIE("VALKYRIE", "Winged Jacket"),
+    MECHA("MECHA", "Heavy Exo"),
+    PHANTOM("PHANTOM", "Ninja Cloak"),
+    VANGUARD("VANGUARD", "Street Tech"),
+}
+
+enum class HairStyle(val displayName: String) {
+    SPIKY("SPIKY"),
+    HELMET("HELMET"),
+    HOOD("HOOD"),
+    HORNS("CYBER HORNS"),
+    CAP("VISOR CAP"),
+    CROWN("HALO"),
+}
+
+data class CharacterAppearance(
+    val outfit: OutfitStyle = OutfitStyle.RONIN,
+    val hairStyle: HairStyle = HairStyle.SPIKY,
+    val suitColorIndex: Int = 0,
+    val accentColorIndex: Int = 0,
+    val skinToneIndex: Int = 1,
+) {
+    companion object {
+        val SUIT_PALETTE = listOf(
+            0xFF1B2B44L, // Midnight Navy
+            0xFF2B1B3DL, // Royal Indigo
+            0xFF3D1A22L, // Crimson Armor
+            0xFF14352CL, // Emerald Stealth
+            0xFF2F2F38L, // Gunmetal Slate
+            0xFFEAF2FFL, // Arctic White
+            0xFF3E2C1AL, // Desert Bronze
+            0xFF121620L, // Obsidian Black
+        )
+        val SUIT_NAMES = listOf(
+            "Navy", "Indigo", "Crimson", "Emerald", "Slate", "White", "Bronze", "Onyx",
+        )
+
+        val ACCENT_PALETTE = listOf(
+            0xFF00E5FFL, // Electric Cyan
+            0xFFFF5252L, // Flame Red
+            0xFFFFC400L, // Solar Gold
+            0xFF22E58BL, // Neon Green
+            0xFFB388FFL, // Violet Nova
+            0xFFFF4DA6L, // Sakura Pink
+            0xFFFF9100L, // Blaze Orange
+            0xFFFFFFFFL, // Pure White
+        )
+        val ACCENT_NAMES = listOf(
+            "Cyan", "Red", "Gold", "Green", "Violet", "Sakura", "Orange", "White",
+        )
+
+        val SKIN_PALETTE = listOf(
+            0xFFFFE0CBL, // Fair
+            0xFFF1C29BL, // Warm
+            0xFFD99F72L, // Tan
+            0xFFAC734AL, // Deep
+        )
+    }
+}
+
+enum class HitZone(val label: String, val damage: Int) {
+    HEAD("HEADSHOT", 200),
+    BODY("BODY", 30),
+    ARM("ARM", 25),
+    LEG("LEG", 25),
 }
 
 enum class GameMode(
@@ -76,6 +199,7 @@ enum class PlayerActionAnim {
     RELOAD,
     HIT,
     EMOTE,
+    JUMP,
     RESPAWNING,
 }
 
@@ -109,15 +233,20 @@ data class PlayerState(
     val animState: PlayerActionAnim = PlayerActionAnim.IDLE,
     val animTimer: Float = 0f,
     val pingMs: Int = 0,
+    val appearance: CharacterAppearance = CharacterAppearance(),
+    val aiFireCooldownSec: Float = 1.8f,
+    val aiStrafeDir: Float = 1f,
+    val aiStrafeTimerSec: Float = 1.4f,
 ) {
     companion object {
         const val MAX_HEALTH = 200
         const val MAX_AMMO = 12
         const val RELOAD_DURATION_SEC = 1.4f
-        const val RESPAWN_DURATION_SEC = 4.0f
+        const val RESPAWN_DURATION_SEC = 3.5f
         const val PULSE_COOLDOWN_SEC = 5.5f
         const val SHIELD_COOLDOWN_SEC = 8.0f
         const val SHIELD_ACTIVE_SEC = 2.6f
+        const val SOLO_MAX_LIVES = 3
     }
 }
 
@@ -127,6 +256,7 @@ data class DiscoveredRoom(
     val hostIp: String,
     val tcpPort: Int,
     val mode: GameMode,
+    val background: ArenaBackground = ArenaBackground.CYBER_CITY,
     val playerCount: Int,
     val maxPlayers: Int,
     val inMatch: Boolean = false,
@@ -141,6 +271,7 @@ data class ArenaObstacle(
     val height: Float,
     val depth: Float,
     val accentTeam: Team = Team.UNASSIGNED,
+    val isSolidWall: Boolean = true,
 )
 
 data class ArenaBeacon(
@@ -148,7 +279,7 @@ data class ArenaBeacon(
     val z: Float = 0f,
     val radius: Float = 2.4f,
     val ownerTeam: Team = Team.UNASSIGNED,
-    val captureProgress: Float = 0f, // -1 (Omega) .. 0 (Neutral) .. +1 (Alpha)
+    val captureProgress: Float = 0f,
     val capturingPlayerId: String? = null,
 )
 
@@ -174,7 +305,7 @@ data class FloatingHitText(
     val text: String,
     val isCrit: Boolean = false,
     val isHeal: Boolean = false,
-    val lifeSec: Float = 0.9f,
+    val lifeSec: Float = 1.0f,
 )
 
 data class KillFeedEntry(
@@ -183,44 +314,33 @@ data class KillFeedEntry(
     val killerTeam: Team,
     val victimName: String,
     val victimTeam: Team,
-    val method: String = "BLAST",
+    val method: String = "BODY",
     val createdAtMs: Long = System.currentTimeMillis(),
 )
 
 enum class TrackingQuality(val label: String) {
-    CALIBRATING("CALIBRATING"),
-    TRACKED("LOCKED"),
-    LIMITED("LIMITED"),
-    SIMULATED("SIM AR"),
+    LOCKED("GYRO ON"),
+    TOUCH("TOUCH AIM"),
+    CALIBRATING("READY"),
 }
 
-data class ArTelemetry(
-    val hasCameraPermission: Boolean = false,
-    val isCameraHardwareAvailable: Boolean = true,
-    val isCameraStreaming: Boolean = false,
-    val isArCoreInstalled: Boolean = false,
+data class ViewTelemetry(
     val hasGyroscope: Boolean = false,
-    val isSimulatedMode: Boolean = false,
-    val isCalibrated: Boolean = false,
-    val calibrationProgress: Float = 0f,
-    val trackingQuality: TrackingQuality = TrackingQuality.CALIBRATING,
+    val trackingQuality: TrackingQuality = TrackingQuality.TOUCH,
     val cameraYawDeg: Float = 0f,
     val cameraPitchDeg: Float = 0f,
     val cameraRollDeg: Float = 0f,
-    val anchorOffsetYawDeg: Float = 0f,
-    val anchorOffsetPitchDeg: Float = 0f,
-    val cameraErrorMessage: String? = null,
 )
 
 enum class NetworkRole {
     NONE,
     HOST,
     CLIENT,
-    CALIBRATION_LAB,
+    SOLO_ARENA,
 }
 
 enum class NetworkStatus(val label: String) {
-    OFFLINE("OFFLINE"),
+    OFFLINE("SOLO ARENA"),
     HOSTING("LAN HOST"),
     CONNECTING("CONNECTING"),
     CONNECTED("CONNECTED"),
@@ -231,11 +351,12 @@ enum class NetworkStatus(val label: String) {
 
 data class ArenaSettings(
     val playerName: String = "STRIKER",
-    val simulatedAr: Boolean = false,
+    val selectedBackground: ArenaBackground = ArenaBackground.CYBER_CITY,
     val useGyroTracking: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val lookSensitivity: Float = 1.0f,
     val showArenaGrid: Boolean = true,
+    val appearance: CharacterAppearance = CharacterAppearance(),
 )
 
 data class MatchResultSummary(
@@ -247,6 +368,11 @@ data class MatchResultSummary(
     val mvpName: String,
     val mvpTeam: Team,
     val standings: List<PlayerState>,
+    val isSoloMode: Boolean = false,
+    val isGameOver: Boolean = false,
+    val waveReached: Int = 1,
+    val soloKills: Int = 0,
+    val soloScore: Int = 0,
 )
 
 data class GameUiState(
@@ -256,6 +382,7 @@ data class GameUiState(
     val localPlayerId: String = "",
     val localIpAddress: String = "0.0.0.0",
     val selectedMode: GameMode = GameMode.TWO_V_TWO,
+    val activeBackground: ArenaBackground = ArenaBackground.CYBER_CITY,
     val roomCode: String = "",
     val hostIp: String = "",
     val networkRole: NetworkRole = NetworkRole.NONE,
@@ -275,11 +402,24 @@ data class GameUiState(
     val isPaused: Boolean = false,
     val showPlayerListOverlay: Boolean = false,
     val showSettingsDialog: Boolean = false,
-    val arTelemetry: ArTelemetry = ArTelemetry(),
+    val showMapPickerInGame: Boolean = false,
+    val viewTelemetry: ViewTelemetry = ViewTelemetry(),
     val hitmarkerAlpha: Float = 0f,
+    val hitmarkerIsCrit: Boolean = false,
     val damageVignetteAlpha: Float = 0f,
     val muzzleFlashAlpha: Float = 0f,
     val isNearBeacon: Boolean = false,
+    val isBehindCover: Boolean = false,
+    val waveNumber: Int = 1,
+    val waveKillsRemaining: Int = 2,
+    val totalWaveKills: Int = 0,
+    val soloLivesRemaining: Int = PlayerState.SOLO_MAX_LIVES,
+    val soloMaxLives: Int = PlayerState.SOLO_MAX_LIVES,
+    val isSoloGameOver: Boolean = false,
+    val threatLevel: Int = 1,
+    val aiDamageCurrent: Int = 14,
+    val soloElapsedSec: Int = 0,
+    val waveBannerText: String? = null,
     val bannerMessage: String? = null,
     val errorMessage: String? = null,
     val matchResult: MatchResultSummary? = null,
@@ -287,9 +427,8 @@ data class GameUiState(
     val localPlayer: PlayerState?
         get() = players.firstOrNull { it.id == localPlayerId }
 
-    val activeEnemyCount: Int
-        get() {
-            val localTeam = localPlayer?.team ?: return 0
-            return players.count { it.team != localTeam && it.isAlive }
-        }
+    val canChangeBackground: Boolean
+        get() = networkRole == NetworkRole.HOST ||
+            networkRole == NetworkRole.SOLO_ARENA ||
+            networkRole == NetworkRole.NONE
 }

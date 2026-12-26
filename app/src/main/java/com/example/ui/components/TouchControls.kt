@@ -156,6 +156,7 @@ fun ActionPad(
     onPulse: () -> Unit,
     onShield: () -> Unit,
     onReload: () -> Unit,
+    onJump: () -> Unit,
     onInteract: () -> Unit,
     onEmote: () -> Unit,
     modifier: Modifier = Modifier,
@@ -209,6 +210,17 @@ fun ActionPad(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AbilityCircleButton(
+                        icon = Icons.Default.Bolt,
+                        label = "JUMP",
+                        accent = AlphaCyan,
+                        progress = 1f,
+                        enabled = player?.isAlive == true,
+                        cooldownText = null,
+                        onClick = onJump,
+                        size = 48.dp,
+                        testTag = "jump_button",
+                    )
                     AbilityCircleButton(
                         icon = Icons.Default.EmojiEmotions,
                         label = "TAUNT",

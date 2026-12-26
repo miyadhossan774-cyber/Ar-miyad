@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.Icon
@@ -57,6 +58,7 @@ import com.example.ui.theme.AlphaCyan
 import com.example.ui.theme.ArenaPanelSolid
 import com.example.ui.theme.ArenaVoid
 import com.example.ui.theme.BeaconGold
+import com.example.ui.theme.HealthCrit
 import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -66,23 +68,28 @@ import com.example.ui.theme.OmegaCoral
 fun MatchResultScreen(
     state: GameUiState,
     onReturnToLobby: () -> Unit,
+    onPlayAgainSolo: () -> Unit,
     onMainMenu: () -> Unit,
 ) {
     val result = state.matchResult
+    val isSolo = result?.isSoloMode == true || state.isSoloGameOver
+    val isGameOver = result?.isGameOver == true || state.isSoloGameOver
     val localTeam = state.localPlayer?.team ?: Team.ALPHA
     val headline = when {
+        isGameOver -> "GAME OVER"
         result == null || result.winningTeam == Team.UNASSIGNED -> "DRAW"
         result.winningTeam == localTeam -> "VICTORY"
         else -> "DEFEAT"
     }
     val headlineColor = when (headline) {
         "VICTORY" -> HealthGreen
+        "GAME OVER" -> HealthCrit
         "DEFEAT" -> OmegaCoral
         else -> BeaconGold
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        HeroBackdrop()
+        HeroBackdrop(background = state.activeBackground)
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -96,11 +103,24 @@ fun MatchResultScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = headlineColor)
+                    Icon(
+                        imageVector = if (isGameOver) Icons.Default.FavoriteBorder else Icons.Default.EmojiEvents,
+                        contentDescription = null,
+                        tint = headlineColor,
+                    )
                     Column {
-                        Text(headline, style = MaterialTheme.typography.displayMedium, color = headlineColor)
                         Text(
-                            text = "${result?.mode?.displayLabel ?: "MATCH"}  •  ${formatClock(result?.durationPlayedSec ?: 0)}  •  MVP ${result?.mvpName ?: "—"}",
+                            text = headline,
+                            style = MaterialTheme.typography.displayMedium,
+                            color = headlineColor,
+                            modifier = Modifier.testTag("result_headline"),
+                        )
+                        Text(
+                            text = if (isSolo) {
+                                "SINGLE PLAY  •  OUT OF LIVES  •  WAVE ${result?.waveReached ?: state.waveNumber}  •  ${state.activeBackground.displayName}  •  ${formatClock(result?.durationPlayedSec ?: 0)}"
+                            } else {
+                                "${result?.mode?.displayLabel ?: "MATCH"}  •  ${state.activeBackground.displayName}  •  ${formatClock(result?.durationPlayedSec ?: 0)}  •  MVP ${result?.mvpName ?: "—"}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = InkSecondary,
                         )
@@ -111,48 +131,96 @@ fun MatchResultScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
-                        Text("ALPHA ${result?.alphaScore ?: state.alphaScore}", style = MaterialTheme.typography.titleLarge, color = AlphaCyan)
-                        Text("OMEGA ${result?.omegaScore ?: state.omegaScore}", style = MaterialTheme.typography.titleLarge, color = OmegaCoral)
+                        if (isSolo) {
+                            Text("KO ${result?.soloKills ?: state.totalWaveKills}", style = MaterialTheme.typography.titleLarge, color = AlphaCyan)
+                            Text("SCORE ${result?.soloScore ?: state.localPlayer?.score ?: 0}", style = MaterialTheme.typography.titleLarge, color = BeaconGold)
+                        } else {
+                            Text("ALPHA ${result?.alphaScore ?: state.alphaScore}", style = MaterialTheme.typography.titleLarge, color = AlphaCyan)
+                            Text("OMEGA ${result?.omegaScore ?: state.omegaScore}", style = MaterialTheme.typography.titleLarge, color = OmegaCoral)
+                        }
                     }
                 }
             }
 
-            TacticalPanel(
-                borderColor = AlphaCyan.copy(alpha = 0.5f),
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            ) {
-                Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                    Text("MATCH SCOREBOARD", style = MaterialTheme.typography.labelLarge, color = AlphaCyan)
-                    Spacer(Modifier.height(8.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        itemsIndexed(result?.standings ?: state.players) { index, p ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(CutCornerShape(6.dp))
-                                    .background(ArenaPanelSolid)
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+            if (isSolo) {
+                TacticalPanel(
+                    borderColor = headlineColor.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(20.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            SoloSummaryStatCard(
+                                label = "TOTAL KILLS",
+                                value = "${result?.soloKills ?: state.totalWaveKills}",
+                                accent = AlphaCyan,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SoloSummaryStatCard(
+                                label = "FINAL SCORE",
+                                value = "${result?.soloScore ?: state.localPlayer?.score ?: 0}",
+                                accent = BeaconGold,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SoloSummaryStatCard(
+                                label = "WAVE REACHED",
+                                value = "${result?.waveReached ?: state.waveNumber}",
+                                accent = HealthGreen,
+                                modifier = Modifier.weight(1f),
+                            )
+                            SoloSummaryStatCard(
+                                label = "LIVES LEFT",
+                                value = "0 / ${state.soloMaxLives}",
+                                accent = HealthCrit,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            } else {
+                TacticalPanel(
+                    borderColor = AlphaCyan.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                ) {
+                    Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                        Text("MATCH SCOREBOARD", style = MaterialTheme.typography.labelLarge, color = AlphaCyan)
+                        Spacer(Modifier.height(8.dp))
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            itemsIndexed(result?.standings ?: state.players) { index, p ->
                                 Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CutCornerShape(6.dp))
+                                        .background(ArenaPanelSolid)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f),
                                 ) {
-                                    Text("#${index + 1}", style = MaterialTheme.typography.labelLarge, color = BeaconGold)
-                                    Text(
-                                        text = p.name,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = teamAccentColor(p.team),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                                    Text("${p.kills} K", style = MaterialTheme.typography.labelMedium, color = HealthGreen)
-                                    Text("${p.deaths} D", style = MaterialTheme.typography.labelMedium, color = InkSecondary)
-                                    Text("${p.score} PTS", style = MaterialTheme.typography.labelLarge, color = BeaconGold)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Text("#${index + 1}", style = MaterialTheme.typography.labelLarge, color = BeaconGold)
+                                        Text(
+                                            text = "${p.name} (${p.appearance.outfit.displayName})",
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = teamAccentColor(p.team),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                                        Text("${p.kills} K", style = MaterialTheme.typography.labelMedium, color = HealthGreen)
+                                        Text("${p.deaths} D", style = MaterialTheme.typography.labelMedium, color = InkSecondary)
+                                        Text("${p.score} PTS", style = MaterialTheme.typography.labelLarge, color = BeaconGold)
+                                    }
                                 }
                             }
                         }
@@ -172,14 +240,47 @@ fun MatchResultScreen(
                     filled = false,
                     testTag = "result_menu_button",
                 )
-                TacticalButton(
-                    text = "RETURN TO LOBBY",
-                    onClick = onReturnToLobby,
-                    icon = Icons.Default.Replay,
-                    accent = AlphaCyan,
-                    testTag = "result_lobby_button",
-                )
+                if (isSolo) {
+                    TacticalButton(
+                        text = "PLAY AGAIN",
+                        onClick = onPlayAgainSolo,
+                        icon = Icons.Default.Replay,
+                        accent = AlphaCyan,
+                        testTag = "result_play_again_button",
+                    )
+                } else {
+                    TacticalButton(
+                        text = "RETURN TO LOBBY",
+                        onClick = onReturnToLobby,
+                        icon = Icons.Default.Replay,
+                        accent = AlphaCyan,
+                        testTag = "result_lobby_button",
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun SoloSummaryStatCard(
+    label: String,
+    value: String,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+) {
+    TacticalPanel(
+        borderColor = accent.copy(alpha = 0.65f),
+        backgroundColor = ArenaPanelSolid,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp, horizontal = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = InkSecondary)
+            Text(value, style = MaterialTheme.typography.displayMedium, color = accent)
         }
     }
 }
@@ -188,10 +289,11 @@ fun MatchResultScreen(
 fun SettingsDialog(
     state: GameUiState,
     onSave: (ArenaSettings) -> Unit,
+    onOpenCustomize: () -> Unit,
+    onOpenBackgrounds: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember(state.settings.playerName) { mutableStateOf(state.settings.playerName) }
-    var simAr by remember(state.settings.simulatedAr) { mutableStateOf(state.settings.simulatedAr) }
     var useGyro by remember(state.settings.useGyroTracking) { mutableStateOf(state.settings.useGyroTracking) }
     var haptics by remember(state.settings.hapticsEnabled) { mutableStateOf(state.settings.hapticsEnabled) }
     var showGrid by remember(state.settings.showArenaGrid) { mutableStateOf(state.settings.showArenaGrid) }
@@ -207,12 +309,10 @@ fun SettingsDialog(
             modifier = Modifier.width(620.dp).padding(16.dp),
         ) {
             Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("AR & GAME SETTINGS", style = MaterialTheme.typography.headlineLarge, color = AlphaCyan)
+                Text("GAME & CONTROL SETTINGS", style = MaterialTheme.typography.headlineLarge, color = AlphaCyan)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -233,54 +333,61 @@ fun SettingsDialog(
                                 focusedLabelColor = AlphaCyan,
                             ),
                         )
-                        Text(
-                            text = "LOOK SENSITIVITY (%.1fx)".format(sensitivity),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = InkSecondary,
-                        )
+                        Text("AIM SENSITIVITY (%.1fx)".format(sensitivity), style = MaterialTheme.typography.labelSmall, color = InkSecondary)
                         Slider(
                             value = sensitivity,
                             onValueChange = { sensitivity = it },
                             valueRange = 0.4f..2.2f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = AlphaCyan,
-                                activeTrackColor = AlphaCyan,
-                            ),
+                            colors = SliderDefaults.colors(thumbColor = AlphaCyan, activeTrackColor = AlphaCyan),
                         )
                         Text(
-                            text = "DEVICE: ${if (state.arTelemetry.isCameraHardwareAvailable) "Camera OK" else "No Camera"}  •  ${if (state.arTelemetry.hasGyroscope) "Gyro OK" else "Touch Look"}  •  IP ${state.localIpAddress}",
+                            text = "DAMAGE: HEAD 200 (KO) • BODY 30 • ARM/LEG 25",
                             style = MaterialTheme.typography.labelSmall,
                             color = BeaconGold,
                         )
                     }
 
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SettingToggleRow("Simulated AR Mode", simAr) { simAr = it }
-                        SettingToggleRow("Gyroscope Tracking", useGyro) { useGyro = it }
+                        SettingToggleRow("Gyro Aiming", useGyro) { useGyro = it }
                         SettingToggleRow("Tactical Haptics", haptics) { haptics = it }
                         SettingToggleRow("Arena Floor Grid", showGrid) { showGrid = it }
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TacticalButton(
+                                text = "OUTFIT",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenCustomize()
+                                },
+                                accent = HealthGreen,
+                                filled = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TacticalButton(
+                                text = "MAPS",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenBackgrounds()
+                                },
+                                accent = BeaconGold,
+                                filled = false,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 ) {
-                    TacticalButton(
-                        text = "CANCEL",
-                        onClick = onDismiss,
-                        accent = OmegaCoral,
-                        filled = false,
-                        testTag = "settings_cancel_button",
-                    )
+                    TacticalButton(text = "CANCEL", onClick = onDismiss, accent = OmegaCoral, filled = false)
                     TacticalButton(
                         text = "SAVE",
                         onClick = {
                             onSave(
-                                ArenaSettings(
+                                state.settings.copy(
                                     playerName = name,
-                                    simulatedAr = simAr,
                                     useGyroTracking = useGyro,
                                     hapticsEnabled = haptics,
                                     lookSensitivity = sensitivity,
@@ -313,10 +420,7 @@ private fun SettingToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = ArenaVoid,
-                checkedTrackColor = AlphaCyan,
-            ),
+            colors = SwitchDefaults.colors(checkedThumbColor = ArenaVoid, checkedTrackColor = AlphaCyan),
         )
     }
 }

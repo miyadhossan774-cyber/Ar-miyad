@@ -8,8 +8,10 @@ import android.os.VibratorManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.SettingsRepository
+import com.example.model.ArenaBackground
 import com.example.model.ArenaBeacon
 import com.example.model.ArenaSettings
+import com.example.model.CharacterAppearance
 import com.example.model.DiscoveredRoom
 import com.example.model.FloatingHitText
 import com.example.model.GameMode
@@ -22,7 +24,6 @@ import com.example.model.PlayerActionAnim
 import com.example.model.PlayerState
 import com.example.model.ProjectileState
 import com.example.model.Team
-import com.example.model.TrackingQuality
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,16 +36,15 @@ import org.json.JSONObject
 import kotlin.math.hypot
 
 /**
- * Central MVVM GameManager tying together ARManager, CameraManager helpers,
- * NetworkManager, LobbyManager, TeamManager, HealthManager, PlayerManager,
- * MatchManager, and DataStore preferences.
+ * Central MVVM GameManager — camera-free selectable arena backgrounds,
+ * full anime character customization synced over LAN, exact Head/Body/Arm/Leg damage,
+ * and offline-first Wi-Fi / Mobile Hotspot multiplayer for up to 12 players.
  */
 class GameManager(application: Application) : AndroidViewModel(application), NetworkEventListener {
     private val appContext = application.applicationContext
     private val settingsRepo = SettingsRepository(appContext)
 
     val arManager = ARManager(appContext)
-    val cameraManager = CameraManager(appContext)
     private val teamManager = TeamManager()
     private val healthManager = HealthManager()
     private val playerManager = PlayerManager()
@@ -69,7 +69,11 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
     private var secondAccumulator = 0f
     private var netBroadcastAccumulator = 0f
     private var clientInputAccumulator = 0f
-    private var postCalibrationTarget: GameScreen = GameScreen.WAITING_FOR_PLAYERS
+    private var waveBannerTimerSec = 0f
+    private var reinforceTimerSec = 18f
+    private var lastThreatLevel = 1
+    private var returnFromCustomizeScreen: GameScreen = GameScreen.MAIN_MENU
+    private var returnFromBgSelectScreen: GameScreen = GameScreen.MAIN_MENU
 
     init {
         viewModelScope.launch {
@@ -79,27 +83,30 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 state.copy(
                     localPlayerId = pid,
                     localIpAddress = localIp,
-                    arTelemetry = state.arTelemetry.copy(
-                        hasCameraPermission = cameraManager.hasCameraPermission(),
-                        isCameraHardwareAvailable = cameraManager.hasRearCameraHardware(),
-                        isArCoreInstalled = arManager.isArCoreInstalled(),
+                    viewTelemetry = state.viewTelemetry.copy(
                         hasGyroscope = arManager.hasGyroscopeSensor(),
+                        trackingQuality = arManager.getTrackingQuality(),
                     ),
                 )
             }
             settingsRepo.settingsFlow.collect { saved ->
                 arManager.useGyro = saved.useGyroTracking
-                arManager.simulatedMode = saved.simulatedAr
                 _uiState.update { state ->
+                    val resolvedBg = if (state.networkRole == NetworkRole.CLIENT) {
+                        state.activeBackground
+                    } else {
+                        saved.selectedBackground
+                    }
                     state.copy(
                         settings = saved,
+                        activeBackground = resolvedBg,
                         players = state.players.map { p ->
-                            if (p.id == state.localPlayerId) p.copy(name = saved.playerName) else p
+                            if (p.id == state.localPlayerId) {
+                                p.copy(name = saved.playerName, appearance = saved.appearance)
+                            } else p
                         },
-                        arTelemetry = state.arTelemetry.copy(
-                            isSimulatedMode = saved.simulatedAr,
-                            trackingQuality = if (saved.simulatedAr) TrackingQuality.SIMULATED
-                            else arManager.getTrackingQuality(),
+                        viewTelemetry = state.viewTelemetry.copy(
+                            trackingQuality = arManager.getTrackingQuality(),
                         ),
                     )
                 }
@@ -108,7 +115,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         startSimulationLoop()
     }
 
-    // ─── Navigation & Menu Flow ──────────────────────────────────────────────
+    // ─── Navigation ──────────────────────────────────────────────────────────
 
     fun navigateTo(screen: GameScreen) {
         _uiState.update { it.copy(previousScreen = it.screen, screen = screen, errorMessage = null) }
@@ -124,8 +131,22 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         }
     }
 
+    fun openCustomizer() {
+        returnFromCustomizeScreen = _uiState.value.screen
+        navigateTo(GameScreen.CUSTOMIZE)
+    }
+
+    fun openBackgroundSelector() {
+        returnFromBgSelectScreen = _uiState.value.screen
+        navigateTo(GameScreen.BACKGROUND_SELECT)
+    }
+
     fun handleBack(): Boolean {
         val current = _uiState.value
+        if (current.showMapPickerInGame) {
+            setInGameMapPickerVisible(false)
+            return true
+        }
         if (current.showSettingsDialog) {
             setSettingsDialogVisible(false)
             return true
@@ -140,24 +161,18 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         }
 
         return when (current.screen) {
-            GameScreen.LAUNCH -> false
-            GameScreen.MAIN_MENU -> false
-            GameScreen.MODE_SELECT -> {
+            GameScreen.LAUNCH, GameScreen.MAIN_MENU -> false
+            GameScreen.MODE_SELECT, GameScreen.LOBBY_BROWSER -> {
                 navigateTo(GameScreen.MAIN_MENU); true
             }
-            GameScreen.LOBBY_BROWSER -> {
-                navigateTo(GameScreen.MAIN_MENU); true
+            GameScreen.CUSTOMIZE -> {
+                navigateTo(returnFromCustomizeScreen); true
+            }
+            GameScreen.BACKGROUND_SELECT -> {
+                navigateTo(returnFromBgSelectScreen); true
             }
             GameScreen.ROOM_LOBBY, GameScreen.WAITING_FOR_PLAYERS -> {
                 leaveRoomToMenu(); true
-            }
-            GameScreen.AR_PERMISSION, GameScreen.AR_CALIBRATION -> {
-                if (current.networkRole == NetworkRole.CALIBRATION_LAB) {
-                    leaveRoomToMenu()
-                } else {
-                    navigateTo(GameScreen.ROOM_LOBBY)
-                }
-                true
             }
             GameScreen.GAMEPLAY -> {
                 setPaused(true); true
@@ -173,6 +188,66 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         navigateTo(GameScreen.MAIN_MENU)
     }
 
+    // ─── Character Customization & Background Selection ──────────────────────
+
+    fun saveAppearance(appearance: CharacterAppearance) {
+        val updatedSettings = _uiState.value.settings.copy(appearance = appearance)
+        _uiState.update { s ->
+            s.copy(
+                settings = updatedSettings,
+                players = s.players.map { p ->
+                    if (p.id == s.localPlayerId) p.copy(appearance = appearance) else p
+                },
+            )
+        }
+        viewModelScope.launch { settingsRepo.updateSettings(updatedSettings) }
+
+        when (_uiState.value.networkRole) {
+            NetworkRole.HOST -> broadcastSnapshotNow()
+            NetworkRole.CLIENT -> {
+                networkManager.sendToHost(
+                    NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_APPEARANCE_UPDATE) {
+                        put("playerId", _uiState.value.localPlayerId)
+                        put("app", NetworkProtocol.encodeAppearance(appearance))
+                    },
+                )
+            }
+            else -> Unit
+        }
+    }
+
+    fun selectBackground(background: ArenaBackground) {
+        val state = _uiState.value
+        if (!state.canChangeBackground) {
+            _uiState.update { it.copy(bannerMessage = "Only the host can switch arena background in a match.") }
+            return
+        }
+        val updatedSettings = state.settings.copy(selectedBackground = background)
+        _uiState.update {
+            it.copy(
+                settings = updatedSettings,
+                activeBackground = background,
+                bannerMessage = "Map set to ${background.displayName}",
+            )
+        }
+        viewModelScope.launch { settingsRepo.updateSettings(updatedSettings) }
+
+        if (state.networkRole == NetworkRole.HOST) {
+            networkManager.broadcastToClients(
+                NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_MAP_CHANGE) {
+                    put("bg", background.name)
+                },
+            )
+            broadcastSnapshotNow()
+        }
+    }
+
+    fun setInGameMapPickerVisible(visible: Boolean) {
+        _uiState.update { it.copy(showMapPickerInGame = visible) }
+    }
+
+    // ─── Rooms, Modes & Solo Arena ───────────────────────────────────────────
+
     fun selectModeAndCreateRoom(mode: GameMode) {
         val localIp = networkManager.resolveLocalIpv4()
         val code = NetworkProtocol.generateRoomCode(localIp)
@@ -187,11 +262,13 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             yaw = syaw,
             isHost = true,
             isLocal = true,
+            appearance = state.settings.appearance,
         )
 
         _uiState.update {
             it.copy(
                 selectedMode = mode,
+                activeBackground = state.settings.selectedBackground,
                 roomCode = code,
                 hostIp = localIp,
                 localIpAddress = localIp,
@@ -219,6 +296,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 hostIp = s.localIpAddress,
                 tcpPort = NetworkProtocol.TCP_GAME_PORT,
                 mode = s.selectedMode,
+                background = s.activeBackground,
                 playerCount = s.players.size,
                 maxPlayers = s.selectedMode.maxPlayers,
                 inMatch = s.isMatchActive,
@@ -226,7 +304,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         }
     }
 
-    fun startCalibrationLab() {
+    fun startSoloArena() {
         val state = _uiState.value
         val (sx, sz, syaw) = teamManager.computeSpawnPose(Team.ALPHA, 0)
         val local = PlayerState(
@@ -238,29 +316,49 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             yaw = syaw,
             isHost = true,
             isLocal = true,
+            appearance = state.settings.appearance,
         )
-        postCalibrationTarget = GameScreen.GAMEPLAY
+        val waveOne = matchManager.buildWaveEnemies(waveNumber = 1)
+        matchElapsedSec = 0f
+        secondAccumulator = 0f
+        reinforceTimerSec = matchManager.enemyReinforceIntervalSec(1)
+        lastThreatLevel = 1
+        arManager.recenterView()
+        arManager.startTracking()
         _uiState.update {
             it.copy(
                 selectedMode = GameMode.ONE_V_ONE,
-                roomCode = "LAB",
-                networkRole = NetworkRole.CALIBRATION_LAB,
+                activeBackground = state.settings.selectedBackground,
+                roomCode = "WAVE",
+                networkRole = NetworkRole.SOLO_ARENA,
                 networkStatus = NetworkStatus.OFFLINE,
-                players = listOf(local) + matchManager.buildCalibrationDrones(),
+                players = listOf(local) + waveOne,
                 alphaScore = 0,
                 omegaScore = 0,
-                matchTimeRemainingSec = 300,
+                matchTimeRemainingSec = 600,
                 isMatchActive = true,
                 isPaused = false,
                 beacon = ArenaBeacon(),
                 projectiles = emptyList(),
                 hitTexts = emptyList(),
                 killFeed = emptyList(),
+                waveNumber = 1,
+                waveKillsRemaining = waveOne.size,
+                totalWaveKills = 0,
+                soloLivesRemaining = PlayerState.SOLO_MAX_LIVES,
+                soloMaxLives = PlayerState.SOLO_MAX_LIVES,
+                isSoloGameOver = false,
+                threatLevel = 1,
+                aiDamageCurrent = matchManager.aiAttackDamage(1),
+                soloElapsedSec = 0,
+                isBehindCover = false,
+                waveBannerText = "WAVE 1 • ${waveOne.size} ANIME ENEMIES!",
+                matchResult = null,
+                screen = GameScreen.GAMEPLAY,
                 errorMessage = null,
             )
         }
-        arManager.resetCalibration()
-        beginArSetupFlow(GameScreen.GAMEPLAY)
+        waveBannerTimerSec = 2.6f
     }
 
     fun joinDiscoveredRoom(room: DiscoveredRoom) {
@@ -270,6 +368,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 roomCode = room.roomCode,
                 hostIp = room.hostIp,
                 selectedMode = room.mode,
+                activeBackground = room.background,
                 networkRole = NetworkRole.CLIENT,
                 networkStatus = NetworkStatus.CONNECTING,
                 errorMessage = null,
@@ -327,6 +426,9 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
 
     fun requestStartMatch() {
         val state = _uiState.value
+        arManager.recenterView()
+        arManager.startTracking()
+
         if (state.networkRole == NetworkRole.HOST) {
             val spawnedPlayers = state.players.mapIndexed { idx, p ->
                 val (sx, sz, syaw) = teamManager.computeSpawnPose(p.team, idx)
@@ -359,131 +461,37 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                     projectiles = emptyList(),
                     hitTexts = emptyList(),
                     killFeed = emptyList(),
+                    screen = GameScreen.GAMEPLAY,
                 )
             }
             networkManager.broadcastToClients(
                 NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_START_MATCH) {
                     put("mode", state.selectedMode.name)
+                    put("bg", state.activeBackground.name)
                     put("tLeft", state.selectedMode.durationSeconds)
                 },
             )
             broadcastSnapshotNow()
-            beginArSetupFlow(GameScreen.GAMEPLAY)
         } else {
-            beginArSetupFlow(GameScreen.WAITING_FOR_PLAYERS)
+            // Sync custom appearance once more before waiting
+            networkManager.sendToHost(
+                NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_APPEARANCE_UPDATE) {
+                    put("playerId", state.localPlayerId)
+                    put("app", NetworkProtocol.encodeAppearance(state.settings.appearance))
+                },
+            )
+            navigateTo(GameScreen.WAITING_FOR_PLAYERS)
         }
     }
 
-    fun beginArSetupFlow(destinationAfterCalibration: GameScreen) {
-        postCalibrationTarget = destinationAfterCalibration
-        val hasCam = cameraManager.hasCameraPermission()
-        val hasHw = cameraManager.hasRearCameraHardware()
-        val sim = _uiState.value.settings.simulatedAr
-        _uiState.update {
-            it.copy(
-                arTelemetry = it.arTelemetry.copy(
-                    hasCameraPermission = hasCam,
-                    isCameraHardwareAvailable = hasHw,
-                    isSimulatedMode = sim || !hasHw,
-                ),
-            )
-        }
-        arManager.resetCalibration()
-        if (sim || (hasCam && hasHw)) {
-            arManager.simulatedMode = sim || !hasHw
-            arManager.startTracking()
-            navigateTo(GameScreen.AR_CALIBRATION)
-        } else {
-            navigateTo(GameScreen.AR_PERMISSION)
-        }
-    }
-
-    fun onCameraPermissionResult(granted: Boolean) {
-        val hw = cameraManager.hasRearCameraHardware()
-        val useSim = !granted || !hw
-        arManager.simulatedMode = useSim
-        arManager.startTracking()
-        _uiState.update {
-            it.copy(
-                arTelemetry = it.arTelemetry.copy(
-                    hasCameraPermission = granted,
-                    isCameraHardwareAvailable = hw,
-                    isSimulatedMode = useSim,
-                    cameraErrorMessage = if (!granted) "Simulated AR active (camera permission skipped)." else null,
-                ),
-            )
-        }
-        navigateTo(GameScreen.AR_CALIBRATION)
-    }
-
-    fun selectSimulatedArModeAndCalibrate() {
-        arManager.simulatedMode = true
-        arManager.startTracking()
-        _uiState.update {
-            it.copy(
-                settings = it.settings.copy(simulatedAr = true),
-                arTelemetry = it.arTelemetry.copy(
-                    isSimulatedMode = true,
-                    trackingQuality = TrackingQuality.SIMULATED,
-                ),
-            )
-        }
-        viewModelScope.launch {
-            settingsRepo.updateSettings(_uiState.value.settings)
-        }
-        navigateTo(GameScreen.AR_CALIBRATION)
-    }
-
-    fun lockArAnchorAndContinue() {
-        arManager.lockArenaAnchor()
-        triggerHaptic(35L)
-        val state = _uiState.value
-        val next = if (state.isMatchActive || state.networkRole == NetworkRole.CALIBRATION_LAB) {
-            GameScreen.GAMEPLAY
-        } else {
-            postCalibrationTarget
-        }
-        _uiState.update {
-            it.copy(
-                arTelemetry = it.arTelemetry.copy(
-                    isCalibrated = true,
-                    calibrationProgress = 1f,
-                    trackingQuality = arManager.getTrackingQuality(),
-                ),
-                screen = next,
-                isPaused = false,
-            )
-        }
-    }
-
-    fun onCameraStreamStateChanged(isStreaming: Boolean) {
-        _uiState.update {
-            it.copy(
-                arTelemetry = it.arTelemetry.copy(
-                    isCameraStreaming = isStreaming,
-                    cameraErrorMessage = if (isStreaming) null else it.arTelemetry.cameraErrorMessage,
-                ),
-            )
-        }
-    }
-
-    fun onCameraError(message: String) {
-        arManager.simulatedMode = true
-        _uiState.update {
-            it.copy(
-                arTelemetry = it.arTelemetry.copy(
-                    isCameraStreaming = false,
-                    isSimulatedMode = true,
-                    trackingQuality = TrackingQuality.SIMULATED,
-                    cameraErrorMessage = message,
-                ),
-            )
-        }
+    fun recenterCameraView() {
+        arManager.recenterView()
+        triggerHaptic(25L)
     }
 
     fun returnToLobby() {
         val state = _uiState.value
-        if (state.networkRole == NetworkRole.CALIBRATION_LAB) {
+        if (state.networkRole == NetworkRole.SOLO_ARENA) {
             leaveRoomToMenu()
             return
         }
@@ -512,7 +520,6 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             )
         }
         networkManager.stopAll()
-        cameraManager.unbindAll()
         arManager.stopTracking()
         _uiState.update {
             it.copy(
@@ -521,11 +528,15 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 isMatchActive = false,
                 isPaused = false,
                 showPlayerListOverlay = false,
+                showMapPickerInGame = false,
                 roomCode = "",
+                activeBackground = it.settings.selectedBackground,
                 players = emptyList(),
                 projectiles = emptyList(),
                 hitTexts = emptyList(),
                 killFeed = emptyList(),
+                soloLivesRemaining = PlayerState.SOLO_MAX_LIVES,
+                isSoloGameOver = false,
                 matchResult = null,
                 screen = GameScreen.MAIN_MENU,
             )
@@ -627,6 +638,23 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         }
     }
 
+    fun triggerJump() {
+        val state = _uiState.value
+        val local = state.localPlayer ?: return
+        if (!local.isAlive) return
+        val updated = local.copy(animState = PlayerActionAnim.JUMP, animTimer = 0.65f)
+        _uiState.update { s ->
+            s.copy(players = s.players.map { if (it.id == local.id) updated else it })
+        }
+        if (state.networkRole == NetworkRole.CLIENT) {
+            networkManager.sendToHost(
+                NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_JUMP_EVENT) {
+                    put("playerId", local.id)
+                },
+            )
+        }
+    }
+
     fun triggerInteractBeacon() {
         val state = _uiState.value
         val local = state.localPlayer ?: return
@@ -679,54 +707,42 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
 
     // ─── HUD Overlays & Settings ─────────────────────────────────────────────
 
-    fun setPaused(paused: Boolean) {
-        _uiState.update { it.copy(isPaused = paused) }
-    }
-
-    fun setPlayerListVisible(visible: Boolean) {
-        _uiState.update { it.copy(showPlayerListOverlay = visible) }
-    }
-
-    fun setSettingsDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showSettingsDialog = visible) }
-    }
-
-    fun clearBanner() {
-        _uiState.update { it.copy(bannerMessage = null, errorMessage = null) }
-    }
+    fun setPaused(paused: Boolean) = _uiState.update { it.copy(isPaused = paused) }
+    fun setPlayerListVisible(visible: Boolean) = _uiState.update { it.copy(showPlayerListOverlay = visible) }
+    fun setSettingsDialogVisible(visible: Boolean) = _uiState.update { it.copy(showSettingsDialog = visible) }
 
     fun updateSettings(updated: ArenaSettings) {
         arManager.useGyro = updated.useGyroTracking
-        arManager.simulatedMode = updated.simulatedAr
         _uiState.update { s ->
             s.copy(
                 settings = updated,
+                activeBackground = if (s.canChangeBackground) updated.selectedBackground else s.activeBackground,
                 players = s.players.map { p ->
-                    if (p.id == s.localPlayerId) p.copy(name = updated.playerName) else p
+                    if (p.id == s.localPlayerId) p.copy(name = updated.playerName, appearance = updated.appearance) else p
                 },
-                arTelemetry = s.arTelemetry.copy(
-                    isSimulatedMode = updated.simulatedAr,
-                    trackingQuality = if (updated.simulatedAr) TrackingQuality.SIMULATED
-                    else arManager.getTrackingQuality(),
-                ),
+                viewTelemetry = s.viewTelemetry.copy(trackingQuality = arManager.getTrackingQuality()),
             )
         }
-        viewModelScope.launch {
-            settingsRepo.updateSettings(updated)
+        viewModelScope.launch { settingsRepo.updateSettings(updated) }
+        if (_uiState.value.networkRole == NetworkRole.HOST) {
+            networkManager.broadcastToClients(
+                NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_MAP_CHANGE) {
+                    put("bg", updated.selectedBackground.name)
+                },
+            )
+            broadcastSnapshotNow()
         }
     }
 
     private fun refreshLocalIp() {
-        val ip = networkManager.resolveLocalIpv4()
-        _uiState.update { it.copy(localIpAddress = ip) }
+        _uiState.update { it.copy(localIpAddress = networkManager.resolveLocalIpv4()) }
     }
 
     // ─── NetworkEventListener ────────────────────────────────────────────────
 
     override fun onRoomDiscovered(room: DiscoveredRoom) {
         if (room.hostIp == _uiState.value.localIpAddress && room.roomCode == _uiState.value.roomCode) return
-        val updated = lobbyManager.upsertRoom(room)
-        _uiState.update { it.copy(discoveredRooms = updated) }
+        _uiState.update { it.copy(discoveredRooms = lobbyManager.upsertRoom(room)) }
     }
 
     override fun onPacketReceived(senderIp: String, json: JSONObject) {
@@ -741,23 +757,43 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 val roomCode = json.optString("roomCode", state.roomCode)
                 val mode = runCatching { GameMode.valueOf(json.optString("mode")) }
                     .getOrDefault(state.selectedMode)
+                val bg = runCatching { ArenaBackground.valueOf(json.optString("bg")) }
+                    .getOrDefault(state.activeBackground)
                 _uiState.update {
                     it.copy(
                         roomCode = roomCode,
                         selectedMode = mode,
+                        activeBackground = bg,
                         networkStatus = NetworkStatus.CONNECTED,
                         screen = GameScreen.ROOM_LOBBY,
                         errorMessage = null,
                     )
                 }
+                // Immediately send local player's custom outfit to the host
+                networkManager.sendToHost(
+                    NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_APPEARANCE_UPDATE) {
+                        put("playerId", state.localPlayerId)
+                        put("app", NetworkProtocol.encodeAppearance(state.settings.appearance))
+                    },
+                )
             }
             NetworkProtocol.TYPE_JOIN_ERR -> {
-                val reason = json.optString("reason", "Unable to join room.")
                 _uiState.update {
-                    it.copy(
-                        networkStatus = NetworkStatus.ERROR,
-                        errorMessage = reason,
-                    )
+                    it.copy(networkStatus = NetworkStatus.ERROR, errorMessage = json.optString("reason", "Unable to join."))
+                }
+            }
+            NetworkProtocol.TYPE_APPEARANCE_UPDATE -> if (state.networkRole == NetworkRole.HOST) {
+                val pid = json.optString("playerId")
+                val app = NetworkProtocol.decodeAppearance(json.optJSONObject("app"))
+                _uiState.update { s ->
+                    s.copy(players = s.players.map { if (it.id == pid) it.copy(appearance = app) else it })
+                }
+                broadcastSnapshotNow()
+            }
+            NetworkProtocol.TYPE_MAP_CHANGE -> if (state.networkRole == NetworkRole.CLIENT) {
+                val bg = runCatching { ArenaBackground.valueOf(json.optString("bg")) }.getOrNull() ?: return
+                _uiState.update {
+                    it.copy(activeBackground = bg, bannerMessage = "Host switched map to ${bg.displayName}")
                 }
             }
             NetworkProtocol.TYPE_TEAM_SWITCH -> if (state.networkRole == NetworkRole.HOST) {
@@ -773,16 +809,21 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             NetworkProtocol.TYPE_START_MATCH -> if (state.networkRole == NetworkRole.CLIENT) {
                 val mode = runCatching { GameMode.valueOf(json.optString("mode")) }
                     .getOrDefault(state.selectedMode)
+                val bg = runCatching { ArenaBackground.valueOf(json.optString("bg")) }
+                    .getOrDefault(state.activeBackground)
                 val tLeft = json.optInt("tLeft", mode.durationSeconds)
+                arManager.recenterView()
+                arManager.startTracking()
                 _uiState.update {
                     it.copy(
                         selectedMode = mode,
+                        activeBackground = bg,
                         matchTimeRemainingSec = tLeft,
                         isMatchActive = true,
                         isPaused = false,
+                        screen = GameScreen.GAMEPLAY,
                     )
                 }
-                beginArSetupFlow(GameScreen.GAMEPLAY)
             }
             NetworkProtocol.TYPE_PLAYER_INPUT -> if (state.networkRole == NetworkRole.HOST) {
                 val pid = json.optString("playerId")
@@ -819,7 +860,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                     s.copy(
                         projectiles = s.projectiles + matchManager.spawnProjectile(aimed, isPulse = false),
                         players = s.players.map {
-                            if (it.id == pid) it.copy(animState = PlayerActionAnim.FIRE, animTimer = 0.2f) else it
+                            if (it.id == pid) it.copy(animState = PlayerActionAnim.FIRE, animTimer = 0.22f) else it
                         },
                     )
                 }
@@ -843,21 +884,21 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             NetworkProtocol.TYPE_SHIELD_EVENT -> if (state.networkRole == NetworkRole.HOST) {
                 val pid = json.optString("playerId")
                 _uiState.update { s ->
-                    s.copy(
-                        players = s.players.map {
-                            if (it.id == pid) playerManager.activateShield(it) else it
-                        },
-                    )
+                    s.copy(players = s.players.map { if (it.id == pid) playerManager.activateShield(it) else it })
                 }
             }
             NetworkProtocol.TYPE_EMOTE_EVENT -> if (state.networkRole == NetworkRole.HOST) {
                 val pid = json.optString("playerId")
                 _uiState.update { s ->
-                    s.copy(
-                        players = s.players.map {
-                            if (it.id == pid) playerManager.triggerEmote(it) else it
-                        },
-                    )
+                    s.copy(players = s.players.map { if (it.id == pid) playerManager.triggerEmote(it) else it })
+                }
+            }
+            NetworkProtocol.TYPE_JUMP_EVENT -> if (state.networkRole == NetworkRole.HOST) {
+                val pid = json.optString("playerId")
+                _uiState.update { s ->
+                    s.copy(players = s.players.map {
+                        if (it.id == pid) it.copy(animState = PlayerActionAnim.JUMP, animTimer = 0.65f) else it
+                    })
                 }
             }
             NetworkProtocol.TYPE_INTERACT_EVENT -> if (state.networkRole == NetworkRole.HOST) {
@@ -882,19 +923,13 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                         isMatchActive = false,
                         screen = GameScreen.MATCH_RESULT,
                         matchResult = matchManager.buildSummary(
-                            s.selectedMode,
-                            s.alphaScore,
-                            s.omegaScore,
-                            s.players,
-                            s.matchTimeRemainingSec,
+                            s.selectedMode, s.alphaScore, s.omegaScore, s.players, s.matchTimeRemainingSec,
                         ),
                     )
                 }
             }
             NetworkProtocol.TYPE_RETURN_LOBBY -> if (state.networkRole == NetworkRole.CLIENT) {
-                _uiState.update {
-                    it.copy(isMatchActive = false, isPaused = false, screen = GameScreen.ROOM_LOBBY)
-                }
+                _uiState.update { it.copy(isMatchActive = false, isPaused = false, screen = GameScreen.ROOM_LOBBY) }
             }
         }
     }
@@ -940,6 +975,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_JOIN_ACK) {
                 put("roomCode", state.roomCode)
                 put("mode", state.selectedMode.name)
+                put("bg", state.activeBackground.name)
             },
         )
         broadcastSnapshotNow()
@@ -952,7 +988,6 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         val decodedPlayers = mutableListOf<PlayerState>()
         for (i in 0 until playersArr.length()) {
             val remote = NetworkProtocol.decodePlayer(playersArr.getJSONObject(i), localId)
-            // Keep local player position/aim responsive while trusting host health/score/alive state
             if (remote.id == localId && localExisting != null && _uiState.value.isMatchActive) {
                 decodedPlayers.add(
                     remote.copy(
@@ -963,6 +998,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                         ammo = localExisting.ammo,
                         isReloading = localExisting.isReloading,
                         reloadProgress = localExisting.reloadProgress,
+                        appearance = localExisting.appearance,
                     ),
                 )
             } else {
@@ -1022,7 +1058,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                         killerTeam = runCatching { Team.valueOf(o.optString("kt")) }.getOrDefault(Team.ALPHA),
                         victimName = o.optString("vn"),
                         victimTeam = runCatching { Team.valueOf(o.optString("vt")) }.getOrDefault(Team.OMEGA),
-                        method = o.optString("m", "BLAST"),
+                        method = o.optString("m", "BODY"),
                         createdAtMs = o.optLong("ts"),
                     ),
                 )
@@ -1039,10 +1075,14 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
 
         val remoteMode = runCatching { GameMode.valueOf(json.optString("mode")) }
             .getOrDefault(_uiState.value.selectedMode)
+        val remoteBg = runCatching { ArenaBackground.valueOf(json.optString("bg")) }
+            .getOrDefault(_uiState.value.activeBackground)
+
         _uiState.update {
             it.copy(
                 roomCode = json.optString("roomCode", it.roomCode),
                 selectedMode = remoteMode,
+                activeBackground = remoteBg,
                 isMatchActive = json.optBoolean("inMatch", it.isMatchActive),
                 alphaScore = json.optInt("aScore", it.alphaScore),
                 omegaScore = json.optInt("oScore", it.omegaScore),
@@ -1064,23 +1104,18 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             } else {
                 s.players.filterNot { it.id == playerId }
             }
-            s.copy(
-                players = nextPlayers,
-                bannerMessage = disconnected?.let { "${it.name} disconnected." },
-            )
+            s.copy(players = nextPlayers, bannerMessage = disconnected?.let { "${it.name} disconnected." })
         }
         broadcastSnapshotNow()
     }
 
     override fun onHostDisconnected() {
         val state = _uiState.value
-        val connectedPeers = state.players.filter { it.isConnected && !it.isHost }
-        val electedHost = connectedPeers.minByOrNull { it.id }
+        val electedHost = state.players.filter { it.isConnected && !it.isHost }.minByOrNull { it.id }
 
         networkManager.attemptReconnect(
             onFailed = {
                 if (electedHost != null && electedHost.id == state.localPlayerId) {
-                    // Host Migration: promote this device to Host seamlessly
                     val localIp = networkManager.resolveLocalIpv4()
                     _uiState.update { s ->
                         s.copy(
@@ -1088,8 +1123,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                             networkStatus = NetworkStatus.HOST_MIGRATED,
                             hostIp = localIp,
                             localIpAddress = localIp,
-                            players = s.players
-                                .filter { !it.isHost }
+                            players = s.players.filter { !it.isHost }
                                 .map { if (it.id == s.localPlayerId) it.copy(isHost = true) else it },
                             bannerMessage = "Host migrated to your device ($localIp).",
                         )
@@ -1102,6 +1136,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                             hostIp = s.localIpAddress,
                             tcpPort = NetworkProtocol.TCP_GAME_PORT,
                             mode = s.selectedMode,
+                            background = s.activeBackground,
                             playerCount = s.players.size,
                             maxPlayers = s.selectedMode.maxPlayers,
                             inMatch = s.isMatchActive,
@@ -1109,10 +1144,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                     }
                 } else {
                     _uiState.update {
-                        it.copy(
-                            networkStatus = NetworkStatus.ERROR,
-                            errorMessage = "Host disconnected. Reconnection timed out.",
-                        )
+                        it.copy(networkStatus = NetworkStatus.ERROR, errorMessage = "Host disconnected. Reconnection timed out.")
                     }
                 }
             },
@@ -1121,10 +1153,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
 
     override fun onNetworkStatusChanged(status: NetworkStatus, message: String?) {
         _uiState.update {
-            it.copy(
-                networkStatus = status,
-                errorMessage = if (status == NetworkStatus.ERROR) message ?: it.errorMessage else null,
-            )
+            it.copy(networkStatus = status, errorMessage = if (status == NetworkStatus.ERROR) message ?: it.errorMessage else null)
         }
     }
 
@@ -1144,38 +1173,21 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 lastNs = nowNs
 
                 val state = _uiState.value
-                when (state.screen) {
-                    GameScreen.AR_CALIBRATION -> {
-                        arManager.stepCalibration(dt)
-                        _uiState.update {
-                            it.copy(
-                                arTelemetry = it.arTelemetry.copy(
-                                    calibrationProgress = arManager.calibrationProgress,
-                                    cameraYawDeg = arManager.getRelativeYawDeg(),
-                                    cameraPitchDeg = arManager.getRelativePitchDeg(),
-                                    cameraRollDeg = arManager.getRollDeg(),
-                                    trackingQuality = arManager.getTrackingQuality(),
-                                ),
-                            )
-                        }
-                    }
-                    GameScreen.GAMEPLAY -> if (!state.isPaused) {
-                        tickGameplay(state, dt)
-                    }
-                    else -> Unit
+                if (state.screen == GameScreen.GAMEPLAY && !state.isPaused) {
+                    tickGameplay(state, dt)
                 }
-
                 delay(16L)
             }
         }
     }
 
     private fun tickGameplay(state: GameUiState, dt: Float) {
+        if (state.isSoloGameOver) return
         matchElapsedSec += dt
         val yaw = arManager.getRelativeYawDeg()
         val pitch = arManager.getRelativePitchDeg()
 
-        var players = state.players.map { p ->
+        val players = state.players.map { p ->
             val timed = playerManager.stepTimers(p, dt)
             if (timed.id == state.localPlayerId) {
                 val oriented = timed.copy(yaw = yaw, pitch = pitch)
@@ -1194,7 +1206,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             secondAccumulator += dt
             if (secondAccumulator >= 1f) {
                 secondAccumulator -= 1f
-                if (state.networkRole != NetworkRole.CALIBRATION_LAB) {
+                if (state.networkRole != NetworkRole.SOLO_ARENA) {
                     nextTime = (nextTime - 1).coerceAtLeast(0)
                 }
             }
@@ -1222,7 +1234,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                     hitmarkerAlpha = (it.hitmarkerAlpha - dt * 3f).coerceAtLeast(0f),
                     damageVignetteAlpha = (it.damageVignetteAlpha - dt * 2f).coerceAtLeast(0f),
                     muzzleFlashAlpha = (it.muzzleFlashAlpha - dt * 6f).coerceAtLeast(0f),
-                    arTelemetry = it.arTelemetry.copy(
+                    viewTelemetry = it.viewTelemetry.copy(
                         cameraYawDeg = yaw,
                         cameraPitchDeg = pitch,
                         cameraRollDeg = arManager.getRollDeg(),
@@ -1233,6 +1245,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             return
         }
 
+        val isWaveMode = state.networkRole == NetworkRole.SOLO_ARENA
         val sim = matchManager.stepSimulation(
             mode = state.selectedMode,
             localPlayerId = state.localPlayerId,
@@ -1245,9 +1258,43 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             deltaSec = dt,
             timeRemainingSec = nextTime,
             elapsedSec = matchElapsedSec,
+            isSoloWaveMode = isWaveMode,
+            waveNumber = state.waveNumber,
+            waveKillsRemaining = state.waveKillsRemaining,
+            totalWaveKills = state.totalWaveKills,
+            soloLivesRemaining = state.soloLivesRemaining,
+            reinforceTimerSec = reinforceTimerSec,
         )
 
-        if (sim.localTookDamage) triggerHaptic(55L)
+        reinforceTimerSec = sim.nextReinforceTimerSec
+        val threatIncreased = isWaveMode && sim.threatLevel > lastThreatLevel
+        if (isWaveMode) {
+            lastThreatLevel = sim.threatLevel
+        }
+
+        if (sim.soloPlayerDied) triggerHaptic(120L)
+        else if (sim.localTookDamage) triggerHaptic(55L)
+        if (sim.localHitWasCrit) triggerHaptic(65L)
+
+        val lifeLostBanner = if (sim.soloPlayerDied && !sim.isSoloGameOver) {
+            val word = if (sim.soloLivesRemaining == 1) "LIFE" else "LIVES"
+            "LIFE LOST • ${sim.soloLivesRemaining} $word LEFT"
+        } else null
+        val threatUpBanner = if (threatIncreased && !sim.isSoloGameOver) {
+            "THREAT LV.${sim.threatLevel} • ENEMY ATTACK UP (DMG ${sim.aiDamageCurrent})!"
+        } else null
+        val announcementBanner = when {
+            sim.isSoloGameOver -> "GAME OVER"
+            lifeLostBanner != null -> lifeLostBanner
+            threatUpBanner != null -> threatUpBanner
+            sim.newWaveBanner != null -> sim.newWaveBanner
+            else -> null
+        }
+        if (announcementBanner != null) {
+            waveBannerTimerSec = 2.6f
+        } else {
+            waveBannerTimerSec = (waveBannerTimerSec - dt).coerceAtLeast(0f)
+        }
 
         _uiState.update {
             it.copy(
@@ -1260,10 +1307,21 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 omegaScore = sim.omegaScore,
                 matchTimeRemainingSec = nextTime,
                 isNearBeacon = nearBeacon,
+                isBehindCover = sim.isBehindCover,
+                waveNumber = sim.waveNumber,
+                waveKillsRemaining = sim.waveKillsRemaining,
+                totalWaveKills = sim.totalWaveKills,
+                soloLivesRemaining = sim.soloLivesRemaining,
+                isSoloGameOver = sim.isSoloGameOver,
+                threatLevel = sim.threatLevel,
+                aiDamageCurrent = sim.aiDamageCurrent,
+                soloElapsedSec = if (isWaveMode) matchElapsedSec.toInt() else 0,
+                waveBannerText = announcementBanner ?: if (waveBannerTimerSec > 0f) it.waveBannerText else null,
                 hitmarkerAlpha = if (sim.localHitConfirmed) 1f else (it.hitmarkerAlpha - dt * 3.5f).coerceAtLeast(0f),
+                hitmarkerIsCrit = if (sim.localHitConfirmed) sim.localHitWasCrit else it.hitmarkerIsCrit,
                 damageVignetteAlpha = if (sim.localTookDamage) 0.9f else (it.damageVignetteAlpha - dt * 2.2f).coerceAtLeast(0f),
                 muzzleFlashAlpha = (it.muzzleFlashAlpha - dt * 7f).coerceAtLeast(0f),
-                arTelemetry = it.arTelemetry.copy(
+                viewTelemetry = it.viewTelemetry.copy(
                     cameraYawDeg = yaw,
                     cameraPitchDeg = pitch,
                     cameraRollDeg = arManager.getRollDeg(),
@@ -1280,26 +1338,28 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             }
         }
 
-        if (sim.matchEnded) {
-            finishMatch()
-        }
+        if (sim.matchEnded) finishMatch()
     }
 
     private fun finishMatch() {
         val state = _uiState.value
+        val isSolo = state.networkRole == NetworkRole.SOLO_ARENA
+        val localPlayer = state.localPlayer
         val summary = matchManager.buildSummary(
             mode = state.selectedMode,
             alphaScore = state.alphaScore,
             omegaScore = state.omegaScore,
             players = state.players,
             timeRemainingSec = state.matchTimeRemainingSec,
+            isSoloMode = isSolo,
+            isGameOver = isSolo && state.isSoloGameOver,
+            waveReached = state.waveNumber,
+            soloKills = if (isSolo) state.totalWaveKills else (localPlayer?.kills ?: 0),
+            soloScore = localPlayer?.score ?: 0,
+            durationOverrideSec = if (isSolo) matchElapsedSec.toInt().coerceAtLeast(1) else null,
         )
         _uiState.update {
-            it.copy(
-                isMatchActive = false,
-                screen = GameScreen.MATCH_RESULT,
-                matchResult = summary,
-            )
+            it.copy(isMatchActive = false, screen = GameScreen.MATCH_RESULT, matchResult = summary)
         }
         if (state.networkRole == NetworkRole.HOST) {
             broadcastSnapshotNow()
@@ -1313,6 +1373,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         val packet = NetworkProtocol.encodeWorldSnapshot(
             roomCode = s.roomCode,
             mode = s.selectedMode,
+            background = s.activeBackground,
             inMatch = s.isMatchActive,
             alphaScore = s.alphaScore,
             omegaScore = s.omegaScore,
@@ -1340,8 +1401,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         if (!_uiState.value.settings.hapticsEnabled) return
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val vm = appContext.getSystemService(VibratorManager::class.java)
-                vm?.defaultVibrator
+                appContext.getSystemService(VibratorManager::class.java)?.defaultVibrator
             } else {
                 @Suppress("DEPRECATION")
                 appContext.getSystemService(Vibrator::class.java)
@@ -1360,7 +1420,6 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         pruneRoomsJob?.cancel()
         networkManager.stopAll()
         networkManager.stopDiscoveryListener()
-        cameraManager.unbindAll()
         arManager.stopTracking()
         super.onCleared()
     }

@@ -13,9 +13,9 @@ import kotlin.math.sin
  */
 class PlayerManager {
     companion object {
-        const val ARENA_HALF_EXTENT = 11.4f
-        const val MOVE_SPEED_MPS = 5.4f
-        const val PLAYER_RADIUS = 0.55f
+        const val ARENA_HALF_EXTENT = 26.0f
+        const val MOVE_SPEED_MPS = 7.2f
+        const val PLAYER_RADIUS = 0.6f
     }
 
     fun stepMovement(

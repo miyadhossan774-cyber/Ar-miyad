@@ -1,10 +1,14 @@
 package com.example.manager
 
+import com.example.model.ArenaBackground
 import com.example.model.ArenaBeacon
+import com.example.model.CharacterAppearance
 import com.example.model.DiscoveredRoom
 import com.example.model.FloatingHitText
 import com.example.model.GameMode
+import com.example.model.HairStyle
 import com.example.model.KillFeedEntry
+import com.example.model.OutfitStyle
 import com.example.model.PlayerActionAnim
 import com.example.model.PlayerState
 import com.example.model.ProjectileState
@@ -15,18 +19,21 @@ import org.json.JSONObject
 /**
  * Lightweight, zero-reflection line-delimited JSON protocol for
  * local Wi-Fi / Mobile Hotspot UDP discovery and TCP match synchronization.
+ * Syncs custom character outfits, colors, hair, animations, and host-selected background!
  */
 object NetworkProtocol {
     const val UDP_DISCOVERY_PORT = 45678
     const val TCP_GAME_PORT = 45679
     const val MAX_PLAYERS_HARD_CAP = 12
-    const val PROTOCOL_VERSION = 1
+    const val PROTOCOL_VERSION = 2
 
     const val TYPE_DISCOVER_BEACON = "DISCOVER_BEACON"
     const val TYPE_JOIN_REQ = "JOIN_REQ"
     const val TYPE_JOIN_ACK = "JOIN_ACK"
     const val TYPE_JOIN_ERR = "JOIN_ERR"
     const val TYPE_TEAM_SWITCH = "TEAM_SWITCH"
+    const val TYPE_APPEARANCE_UPDATE = "APPEARANCE_UPDATE"
+    const val TYPE_MAP_CHANGE = "MAP_CHANGE"
     const val TYPE_START_MATCH = "START_MATCH"
     const val TYPE_PLAYER_INPUT = "PLAYER_INPUT"
     const val TYPE_FIRE_EVENT = "FIRE_EVENT"
@@ -34,13 +41,11 @@ object NetworkProtocol {
     const val TYPE_SHIELD_EVENT = "SHIELD_EVENT"
     const val TYPE_INTERACT_EVENT = "INTERACT_EVENT"
     const val TYPE_EMOTE_EVENT = "EMOTE_EVENT"
+    const val TYPE_JUMP_EVENT = "JUMP_EVENT"
     const val TYPE_WORLD_SNAPSHOT = "WORLD_SNAPSHOT"
     const val TYPE_MATCH_END = "MATCH_END"
     const val TYPE_RETURN_LOBBY = "RETURN_LOBBY"
-    const val TYPE_HOST_HANDOFF = "HOST_HANDOFF"
     const val TYPE_LEAVE = "LEAVE"
-    const val TYPE_PING = "PING"
-    const val TYPE_PONG = "PONG"
 
     private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -65,6 +70,25 @@ object NetworkProtocol {
         }
     }
 
+    fun encodeAppearance(a: CharacterAppearance): JSONObject = JSONObject().apply {
+        put("of", a.outfit.name)
+        put("hr", a.hairStyle.name)
+        put("sc", a.suitColorIndex)
+        put("ac", a.accentColorIndex)
+        put("sk", a.skinToneIndex)
+    }
+
+    fun decodeAppearance(obj: JSONObject?): CharacterAppearance {
+        if (obj == null) return CharacterAppearance()
+        return CharacterAppearance(
+            outfit = runCatching { OutfitStyle.valueOf(obj.optString("of")) }.getOrDefault(OutfitStyle.RONIN),
+            hairStyle = runCatching { HairStyle.valueOf(obj.optString("hr")) }.getOrDefault(HairStyle.SPIKY),
+            suitColorIndex = obj.optInt("sc", 0).coerceIn(0, CharacterAppearance.SUIT_PALETTE.lastIndex),
+            accentColorIndex = obj.optInt("ac", 0).coerceIn(0, CharacterAppearance.ACCENT_PALETTE.lastIndex),
+            skinToneIndex = obj.optInt("sk", 1).coerceIn(0, CharacterAppearance.SKIN_PALETTE.lastIndex),
+        )
+    }
+
     fun encodeDiscoveryBeacon(room: DiscoveredRoom): String {
         return JSONObject().apply {
             put("v", PROTOCOL_VERSION)
@@ -74,6 +98,7 @@ object NetworkProtocol {
             put("hostIp", room.hostIp)
             put("tcpPort", room.tcpPort)
             put("mode", room.mode.name)
+            put("bg", room.background.name)
             put("playerCount", room.playerCount)
             put("maxPlayers", room.maxPlayers)
             put("inMatch", room.inMatch)
@@ -88,12 +113,15 @@ object NetworkProtocol {
                 ?: senderIp
             val mode = runCatching { GameMode.valueOf(obj.optString("mode")) }
                 .getOrDefault(GameMode.TWO_V_TWO)
+            val bg = runCatching { ArenaBackground.valueOf(obj.optString("bg")) }
+                .getOrDefault(ArenaBackground.CYBER_CITY)
             DiscoveredRoom(
                 roomCode = obj.optString("roomCode").uppercase().take(8),
                 hostName = obj.optString("hostName", "HOST").take(14),
                 hostIp = reportedIp,
                 tcpPort = obj.optInt("tcpPort", TCP_GAME_PORT),
                 mode = mode,
+                background = bg,
                 playerCount = obj.optInt("playerCount", 1).coerceIn(0, MAX_PLAYERS_HARD_CAP),
                 maxPlayers = obj.optInt("maxPlayers", mode.maxPlayers).coerceIn(2, MAX_PLAYERS_HARD_CAP),
                 inMatch = obj.optBoolean("inMatch", false),
@@ -137,6 +165,7 @@ object NetworkProtocol {
         put("anim", p.animState.name)
         put("animT", p.animTimer.toDouble())
         put("ping", p.pingMs)
+        put("app", encodeAppearance(p.appearance))
     }
 
     fun decodePlayer(obj: JSONObject, localPlayerId: String): PlayerState {
@@ -170,12 +199,14 @@ object NetworkProtocol {
                 .getOrDefault(PlayerActionAnim.IDLE),
             animTimer = obj.optDouble("animT", 0.0).toFloat(),
             pingMs = obj.optInt("ping", 0),
+            appearance = decodeAppearance(obj.optJSONObject("app")),
         )
     }
 
     fun encodeWorldSnapshot(
         roomCode: String,
         mode: GameMode,
+        background: ArenaBackground,
         inMatch: Boolean,
         alphaScore: Int,
         omegaScore: Int,
@@ -236,6 +267,7 @@ object NetworkProtocol {
             put("type", TYPE_WORLD_SNAPSHOT)
             put("roomCode", roomCode)
             put("mode", mode.name)
+            put("bg", background.name)
             put("inMatch", inMatch)
             put("aScore", alphaScore)
             put("oScore", omegaScore)
