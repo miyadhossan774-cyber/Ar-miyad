@@ -5,6 +5,7 @@ import com.example.manager.HealthManager
 import com.example.manager.LobbyManager
 import com.example.manager.MatchManager
 import com.example.manager.NetworkProtocol
+import com.example.manager.PlayerManager
 import com.example.manager.TeamManager
 import com.example.model.ArenaBackground
 import com.example.model.ArenaBeacon
@@ -13,8 +14,13 @@ import com.example.model.DiscoveredRoom
 import com.example.model.GameMode
 import com.example.model.HairStyle
 import com.example.model.HitZone
+import com.example.model.HudControlConfig
+import com.example.model.HudControlId
+import com.example.model.HudLayoutConfig
 import com.example.model.OutfitStyle
 import com.example.model.PlayerState
+import com.example.model.ProfileRankState
+import com.example.model.RankTier
 import com.example.model.Team
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -378,7 +384,7 @@ class ArenaManagersTest {
         assertEquals(3, res.players.count { it.isTargetDrone && it.isAlive })
         assertEquals(160, res.players.first { it.id == "P1" }.health)
         assertNotNull(res.newWaveBanner)
-        assertTrue(res.newWaveBanner!!.contains("WAVE 2"))
+        assertTrue(res.newWaveBanner!!.contains("LEVEL 2"))
     }
 
     @Test
@@ -580,5 +586,136 @@ class ArenaManagersTest {
         assertEquals(26, res.aiDamageCurrent)
         assertEquals(174, res.players.first { it.id == "P1" }.health)
     }
-}
 
+    @Test
+    fun profileRankState_winRanksUpAndTwoConsecutiveLossesDemote() {
+        val start = ProfileRankState(tier = RankTier.BRONZE, stars = 0, wins = 0, losses = 0, consecutiveLosses = 0)
+        val (silver, winMsg1) = start.applyWin()
+        assertEquals(RankTier.SILVER, silver.tier)
+        assertEquals(1, silver.wins)
+        assertEquals(0, silver.consecutiveLosses)
+        assertTrue(winMsg1.contains("RANK UP"))
+
+        val (gold, _) = silver.applyWin()
+        assertEquals(RankTier.GOLD, gold.tier)
+
+        val (afterLoss1, lossMsg1) = gold.applyLoss()
+        assertEquals(RankTier.GOLD, afterLoss1.tier)
+        assertEquals(1, afterLoss1.consecutiveLosses)
+        assertTrue(lossMsg1.contains("1/2"))
+
+        // Two consecutive losses demote from GOLD -> SILVER and reset streak
+        val (afterLoss2, lossMsg2) = afterLoss1.applyLoss()
+        assertEquals(RankTier.SILVER, afterLoss2.tier)
+        assertEquals(0, afterLoss2.consecutiveLosses)
+        assertTrue(lossMsg2.contains("RANK DOWN"))
+
+        // A win resets a 1-loss streak
+        val (oneLoss, _) = afterLoss2.applyLoss()
+        assertEquals(1, oneLoss.consecutiveLosses)
+        val (backToGold, _) = oneLoss.applyWin()
+        assertEquals(RankTier.GOLD, backToGold.tier)
+        assertEquals(0, backToGold.consecutiveLosses)
+    }
+
+    @Test
+    fun hudLayoutConfig_serializeDeserializeRoundTripAndClampsBounds() {
+        val base = HudLayoutConfig.default()
+            .withControl(HudControlId.FIRE, HudControlConfig(xNorm = 0.80f, yNorm = 0.65f, scale = 1.45f))
+            .withControl(HudControlId.MOVE_PAD, HudControlConfig(xNorm = -5f, yNorm = 5f, scale = 9f))
+
+        val encoded = base.serialize()
+        val decoded = HudLayoutConfig.deserialize(encoded)
+
+        val fire = decoded.get(HudControlId.FIRE)
+        assertEquals(0.80f, fire.xNorm, 0.001f)
+        assertEquals(0.65f, fire.yNorm, 0.001f)
+        assertEquals(1.45f, fire.scale, 0.001f)
+
+        val move = decoded.get(HudControlId.MOVE_PAD)
+        assertEquals(0.06f, move.xNorm, 0.001f)
+        assertEquals(0.92f, move.yNorm, 0.001f)
+        assertEquals(1.6f, move.scale, 0.001f)
+    }
+
+    @Test
+    fun matchManager_bossEveryFiveLevelsAndLevel100FinalBossVictory() {
+        val mm = MatchManager(HealthManager(), TeamManager())
+
+        assertFalse(MatchManager.isBossLevel(1))
+        assertFalse(MatchManager.isBossLevel(4))
+        assertTrue(MatchManager.isBossLevel(5))
+        assertTrue(MatchManager.isBossLevel(10))
+        assertTrue(MatchManager.isBossLevel(95))
+        assertTrue(MatchManager.isBossLevel(100))
+        assertFalse(MatchManager.isFinalBossLevel(5))
+        assertTrue(MatchManager.isFinalBossLevel(100))
+
+        val wave5 = mm.buildWaveEnemies(5)
+        val leader = wave5.firstOrNull { it.isBoss }
+        assertNotNull(leader)
+        assertFalse(leader!!.isFinalBoss)
+        assertEquals(1.55f, leader.bossScale, 0.01f)
+
+        val wave100 = mm.buildWaveEnemies(100)
+        val finalBoss = wave100.firstOrNull { it.isFinalBoss }
+        assertNotNull(finalBoss)
+        assertEquals(2400, finalBoss!!.maxHealth)
+        assertEquals(1.95f, finalBoss.bossScale, 0.01f)
+
+        // Boss headshot deals scaled damage (220 on Leader, 260 on Final Boss) instead of instant KO
+        val hm = HealthManager()
+        val leaderHead = hm.applyZoneDamage(leader, HitZone.HEAD, overrideDamage = 220)
+        assertEquals(220, leaderHead.appliedDamage)
+        assertTrue(leaderHead.updatedVictim.isAlive)
+
+        val finalHead = hm.applyZoneDamage(finalBoss, HitZone.HEAD, overrideDamage = 260)
+        assertEquals(260, finalHead.appliedDamage)
+        assertTrue(finalHead.updatedVictim.isAlive)
+
+        // Clearing Level 100 finishes campaign with Champion victory
+        val player = PlayerState(id = "P1", name = "HERO", team = Team.ALPHA, x = 0f, z = -10f, health = 200)
+        val deadBoss = finalBoss.copy(health = 0, isAlive = false)
+        val clearRes = mm.stepSimulation(
+            mode = GameMode.ONE_V_ONE,
+            localPlayerId = "P1",
+            players = listOf(player, deadBoss),
+            obstacles = emptyList(),
+            beacon = ArenaBeacon(),
+            projectiles = emptyList(),
+            hitTexts = emptyList(),
+            killFeed = emptyList(),
+            deltaSec = 0.05f,
+            timeRemainingSec = 600,
+            elapsedSec = 300f,
+            isSoloWaveMode = true,
+            waveNumber = 100,
+            waveKillsRemaining = 0,
+            totalWaveKills = 250,
+            soloLivesRemaining = 2,
+        )
+        assertTrue(clearRes.isFinalBossVictory)
+        assertTrue(clearRes.matchEnded)
+    }
+
+    @Test
+    fun playerManager_subSteppedCollisionBlocksPassingThroughSolidWall() {
+        val pm = PlayerManager()
+        val mm = MatchManager(HealthManager(), TeamManager())
+        val obstacles = mm.buildDefaultObstacles()
+        val wall = obstacles.first { it.id == "wall_alpha_center" } // centered at (0, -15.5)
+
+        val beforeWall = PlayerState(
+            id = "P1", name = "ME", team = Team.ALPHA,
+            x = 0f, z = wall.z - 1.2f, yaw = 0f,
+        )
+        // Large forward delta that would tunnel straight through the wall without sub-stepping
+        val moved = pm.stepMovement(beforeWall, joyX = 0f, joyY = 1f, deltaSec = 0.8f, obstacles = obstacles)
+        assertTrue("Player must not pass through solid wall (z=${moved.z}, wallZ=${wall.z})", moved.z < wall.z)
+
+        // Verify static LOS helper used by viewport also blocks sight across solid walls
+        assertFalse(
+            MatchManager.hasLineOfSightStatic(0f, 1.55f, wall.z - 3f, 0f, 1.55f, wall.z + 3f, obstacles),
+        )
+    }
+}

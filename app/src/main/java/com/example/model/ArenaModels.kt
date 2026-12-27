@@ -8,9 +8,136 @@ enum class GameScreen {
     ROOM_LOBBY,
     CUSTOMIZE,
     BACKGROUND_SELECT,
+    PROFILE,
+    HUD_CUSTOMIZE,
     WAITING_FOR_PLAYERS,
     GAMEPLAY,
     MATCH_RESULT,
+}
+
+enum class RankTier(val displayName: String, val colorHex: Long) {
+    BRONZE("BRONZE", 0xFFCD7F32),
+    SILVER("SILVER", 0xFFC0D0E0),
+    GOLD("GOLD", 0xFFFFD54F),
+    PLATINUM("PLATINUM", 0xFF5BF5D4),
+    DIAMOND("DIAMOND", 0xFF00E5FF),
+    MASTER("MASTER", 0xFFB388FF),
+    GRANDMASTER("GRANDMASTER", 0xFFFF5252),
+    LEGEND("LEGEND", 0xFFFFAB00),
+}
+
+data class ProfileRankState(
+    val tier: RankTier = RankTier.BRONZE,
+    val stars: Int = 0, // 0..2 stars per tier; 3rd star promotes to next tier
+    val wins: Int = 0,
+    val losses: Int = 0,
+    val consecutiveLosses: Int = 0,
+) {
+    fun applyWin(): Pair<ProfileRankState, String> {
+        val nextWins = wins + 1
+        return if (tier == RankTier.LEGEND) {
+            copy(stars = stars + 1, wins = nextWins, consecutiveLosses = 0) to "RANK UP! LEGEND ★${stars + 1}"
+        } else {
+            val nextIdx = (tier.ordinal + 1).coerceAtMost(RankTier.entries.lastIndex)
+            val nextTier = RankTier.entries[nextIdx]
+            copy(tier = nextTier, stars = nextIdx, wins = nextWins, consecutiveLosses = 0) to "RANK UP! ${nextTier.displayName}"
+        }
+    }
+
+    fun applyLoss(): Pair<ProfileRankState, String> {
+        val nextLosses = losses + 1
+        val nextStreak = consecutiveLosses + 1
+        return if (nextStreak >= 2) {
+            val prevIdx = (tier.ordinal - 1).coerceAtLeast(0)
+            val prevTier = RankTier.entries[prevIdx]
+            val dropped = prevTier != tier
+            copy(
+                tier = prevTier,
+                stars = if (tier == RankTier.LEGEND && stars > prevIdx) stars - 1 else prevIdx,
+                losses = nextLosses,
+                consecutiveLosses = 0,
+            ) to if (dropped) "2 LOSSES! RANK DOWN → ${prevTier.displayName}" else "2 LOSSES! AT ${prevTier.displayName}"
+        } else {
+            copy(losses = nextLosses, consecutiveLosses = nextStreak) to "LOSS STREAK 1/2 (1 MORE = DERANK)"
+        }
+    }
+}
+
+enum class HudControlId(val displayName: String) {
+    MOVE_PAD("JOYSTICK"),
+    AIM_PAD("AIM"),
+    FIRE("FIRE"),
+    PULSE("PULSE"),
+    SHIELD("SHLD"),
+    RELOAD("RLD"),
+    JUMP("JUMP"),
+    EMOTE("TAUNT"),
+    INTERACT("USE"),
+}
+
+data class HudControlConfig(
+    val xNorm: Float, // 0..1 fraction of screen width (center)
+    val yNorm: Float, // 0..1 fraction of screen height (center)
+    val scale: Float = 1.0f, // 0.6..1.6 multiplier
+)
+
+data class HudLayoutConfig(
+    val controls: Map<HudControlId, HudControlConfig> = defaultControls(),
+) {
+    fun get(id: HudControlId): HudControlConfig =
+        controls[id] ?: defaultControls().getValue(id)
+
+    fun withControl(id: HudControlId, cfg: HudControlConfig): HudLayoutConfig =
+        copy(
+            controls = controls + (
+                id to HudControlConfig(
+                    xNorm = cfg.xNorm.coerceIn(0.06f, 0.94f),
+                    yNorm = cfg.yNorm.coerceIn(0.14f, 0.92f),
+                    scale = cfg.scale.coerceIn(0.6f, 1.6f),
+                )
+            ),
+        )
+
+    fun serialize(): String = HudControlId.entries.joinToString(";") { id ->
+        val c = get(id)
+        "${id.name}:${c.xNorm}:${c.yNorm}:${c.scale}"
+    }
+
+    companion object {
+        fun defaultControls(): Map<HudControlId, HudControlConfig> = mapOf(
+            HudControlId.MOVE_PAD to HudControlConfig(0.13f, 0.74f, 1.0f),
+            HudControlId.AIM_PAD to HudControlConfig(0.70f, 0.72f, 1.0f),
+            HudControlId.FIRE to HudControlConfig(0.90f, 0.76f, 1.05f),
+            HudControlId.PULSE to HudControlConfig(0.79f, 0.78f, 1.0f),
+            HudControlId.SHIELD to HudControlConfig(0.71f, 0.78f, 1.0f),
+            HudControlId.RELOAD to HudControlConfig(0.79f, 0.61f, 1.0f),
+            HudControlId.JUMP to HudControlConfig(0.65f, 0.61f, 1.0f),
+            HudControlId.EMOTE to HudControlConfig(0.72f, 0.61f, 1.0f),
+            HudControlId.INTERACT to HudControlConfig(0.50f, 0.78f, 1.0f),
+        )
+
+        fun default(): HudLayoutConfig = HudLayoutConfig(defaultControls())
+
+        fun deserialize(raw: String?): HudLayoutConfig {
+            if (raw.isNullOrBlank()) return default()
+            val map = defaultControls().toMutableMap()
+            raw.split(";").forEach { entry ->
+                val parts = entry.split(":")
+                if (parts.size == 4) {
+                    val id = runCatching { HudControlId.valueOf(parts[0]) }.getOrNull() ?: return@forEach
+                    val x = parts[1].toFloatOrNull() ?: return@forEach
+                    val y = parts[2].toFloatOrNull() ?: return@forEach
+                    val s = parts[3].toFloatOrNull() ?: return@forEach
+                    map[id] = HudControlConfig(
+                        xNorm = x.coerceIn(0.06f, 0.94f),
+                        yNorm = y.coerceIn(0.14f, 0.92f),
+                        scale = s.coerceIn(0.6f, 1.6f),
+                    )
+                }
+            }
+            return HudLayoutConfig(map)
+        }
+    }
 }
 
 enum class ArenaBackground(
@@ -237,6 +364,10 @@ data class PlayerState(
     val aiFireCooldownSec: Float = 1.8f,
     val aiStrafeDir: Float = 1f,
     val aiStrafeTimerSec: Float = 1.4f,
+    val isBoss: Boolean = false,
+    val isFinalBoss: Boolean = false,
+    val bossScale: Float = 1.0f,
+    val bossTitle: String? = null,
 ) {
     companion object {
         const val MAX_HEALTH = 200
@@ -352,11 +483,16 @@ enum class NetworkStatus(val label: String) {
 data class ArenaSettings(
     val playerName: String = "STRIKER",
     val selectedBackground: ArenaBackground = ArenaBackground.CYBER_CITY,
-    val useGyroTracking: Boolean = true,
+    val useGyroTracking: Boolean = false,
     val hapticsEnabled: Boolean = true,
     val lookSensitivity: Float = 1.0f,
     val showArenaGrid: Boolean = true,
     val appearance: CharacterAppearance = CharacterAppearance(),
+    val profileAvatarPath: String? = null,
+    val hudLayout: HudLayoutConfig = HudLayoutConfig.default(),
+    val rank: ProfileRankState = ProfileRankState(),
+    val bestSoloLevel: Int = 1,
+    val bestSoloScore: Int = 0,
 )
 
 data class MatchResultSummary(
@@ -370,9 +506,11 @@ data class MatchResultSummary(
     val standings: List<PlayerState>,
     val isSoloMode: Boolean = false,
     val isGameOver: Boolean = false,
+    val isChampionVictory: Boolean = false,
     val waveReached: Int = 1,
     val soloKills: Int = 0,
     val soloScore: Int = 0,
+    val rankUpdateMessage: String? = null,
 )
 
 data class GameUiState(
@@ -403,6 +541,7 @@ data class GameUiState(
     val showPlayerListOverlay: Boolean = false,
     val showSettingsDialog: Boolean = false,
     val showMapPickerInGame: Boolean = false,
+    val showSoloChallengeIntro: Boolean = false,
     val viewTelemetry: ViewTelemetry = ViewTelemetry(),
     val hitmarkerAlpha: Float = 0f,
     val hitmarkerIsCrit: Boolean = false,
@@ -416,6 +555,8 @@ data class GameUiState(
     val soloLivesRemaining: Int = PlayerState.SOLO_MAX_LIVES,
     val soloMaxLives: Int = PlayerState.SOLO_MAX_LIVES,
     val isSoloGameOver: Boolean = false,
+    val isBossLevel: Boolean = false,
+    val isFinalBossVictory: Boolean = false,
     val threatLevel: Int = 1,
     val aiDamageCurrent: Int = 14,
     val soloElapsedSec: Int = 0,

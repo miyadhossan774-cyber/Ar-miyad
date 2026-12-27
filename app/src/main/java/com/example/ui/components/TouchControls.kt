@@ -367,3 +367,247 @@ private fun AbilityCircleButton(
         }
     }
 }
+
+/**
+ * Dedicated Forward / Backward / Left / Right hold-button pad so players can move
+ * accurately without needing a thumbstick!
+ */
+@Composable
+fun MovementDpad(
+    onMoveChanged: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier,
+    scale: Float = 1.0f,
+    accent: Color = AlphaCyan,
+) {
+    val btnSize = (48f * scale).coerceAtLeast(38f).dp
+    val gap = (5f * scale).coerceAtLeast(3f).dp
+    var forwardHeld by remember { mutableStateOf(false) }
+    var backHeld by remember { mutableStateOf(false) }
+    var leftHeld by remember { mutableStateOf(false) }
+    var rightHeld by remember { mutableStateOf(false) }
+
+    fun push() {
+        val x = (if (rightHeld) 1f else 0f) - (if (leftHeld) 1f else 0f)
+        val y = (if (forwardHeld) 1f else 0f) - (if (backHeld) 1f else 0f)
+        onMoveChanged(x, y)
+    }
+
+    Column(
+        modifier = modifier.testTag("move_dpad"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        HoldArrowButton(
+            label = "▲",
+            contentDescription = "Move forward",
+            size = btnSize,
+            accent = accent,
+            held = forwardHeld,
+            testTag = "move_forward_button",
+            onHeldChange = { forwardHeld = it; push() },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+            HoldArrowButton(
+                label = "◀",
+                contentDescription = "Move left",
+                size = btnSize,
+                accent = accent,
+                held = leftHeld,
+                testTag = "move_left_button",
+                onHeldChange = { leftHeld = it; push() },
+            )
+            HoldArrowButton(
+                label = "▼",
+                contentDescription = "Move backward",
+                size = btnSize,
+                accent = accent,
+                held = backHeld,
+                testTag = "move_back_button",
+                onHeldChange = { backHeld = it; push() },
+            )
+            HoldArrowButton(
+                label = "▶",
+                contentDescription = "Move right",
+                size = btnSize,
+                accent = accent,
+                held = rightHeld,
+                testTag = "move_right_button",
+                onHeldChange = { rightHeld = it; push() },
+            )
+        }
+    }
+}
+
+/**
+ * Dedicated Aim Control button pad (Left / Right / Up / Down) so aim NEVER relies
+ * on moving the phone! Works smoothly alongside finger-swipe aiming on the open screen.
+ */
+@Composable
+fun AimControlPad(
+    onAimInputChanged: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier,
+    scale: Float = 1.0f,
+    accent: Color = BeaconGold,
+) {
+    val btnSize = (46f * scale).coerceAtLeast(36f).dp
+    val gap = (5f * scale).coerceAtLeast(3f).dp
+    var upHeld by remember { mutableStateOf(false) }
+    var downHeld by remember { mutableStateOf(false) }
+    var leftHeld by remember { mutableStateOf(false) }
+    var rightHeld by remember { mutableStateOf(false) }
+
+    fun push() {
+        val yaw = (if (rightHeld) 1f else 0f) - (if (leftHeld) 1f else 0f)
+        val pitch = (if (upHeld) 1f else 0f) - (if (downHeld) 1f else 0f)
+        onAimInputChanged(yaw, pitch)
+    }
+
+    Column(
+        modifier = modifier.testTag("aim_control_pad"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(gap),
+    ) {
+        HoldArrowButton(
+            label = "▲",
+            contentDescription = "Aim up",
+            size = btnSize,
+            accent = accent,
+            held = upHeld,
+            testTag = "aim_up_button",
+            onHeldChange = { upHeld = it; push() },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+            HoldArrowButton(
+                label = "◀",
+                contentDescription = "Aim left",
+                size = btnSize,
+                accent = accent,
+                held = leftHeld,
+                testTag = "aim_left_button",
+                onHeldChange = { leftHeld = it; push() },
+            )
+            HoldArrowButton(
+                label = "▼",
+                contentDescription = "Aim down",
+                size = btnSize,
+                accent = accent,
+                held = downHeld,
+                testTag = "aim_down_button",
+                onHeldChange = { downHeld = it; push() },
+            )
+            HoldArrowButton(
+                label = "▶",
+                contentDescription = "Aim right",
+                size = btnSize,
+                accent = accent,
+                held = rightHeld,
+                testTag = "aim_right_button",
+                onHeldChange = { rightHeld = it; push() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun HoldArrowButton(
+    label: String,
+    contentDescription: String,
+    size: Dp,
+    accent: Color,
+    held: Boolean,
+    testTag: String,
+    onHeldChange: (Boolean) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .testTag(testTag)
+            .clip(CutCornerShape(8.dp))
+            .background(if (held) accent.copy(alpha = 0.50f) else Color(0x99060E1E))
+            .border(1.5.dp, if (held) InkPrimary else accent.copy(alpha = 0.72f), CutCornerShape(8.dp))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val anyPressed = event.changes.any { it.pressed }
+                        onHeldChange(anyPressed)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (held) InkPrimary else accent,
+        )
+    }
+}
+
+@Composable
+fun FloatingFireButton(
+    isAlive: Boolean,
+    isReloading: Boolean,
+    scale: Float,
+    onFire: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val diameter = (82f * scale).coerceAtLeast(52f).dp
+    Box(
+        modifier = modifier
+            .size(diameter)
+            .testTag("fire_button")
+            .clip(CircleShape)
+            .background(Brush.radialGradient(listOf(OmegaCoral, OmegaCoral.copy(alpha = 0.65f))))
+            .border(2.5.dp, InkPrimary.copy(alpha = 0.85f), CircleShape)
+            .clickable(enabled = isAlive && !isReloading, onClick = onFire),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Default.MyLocation,
+                contentDescription = "Fire weapon",
+                tint = InkPrimary,
+                modifier = Modifier.size((28f * scale).coerceAtLeast(18f).dp),
+            )
+            Text(
+                text = if (isReloading) "LOAD" else "FIRE",
+                style = MaterialTheme.typography.labelSmall,
+                color = InkPrimary,
+            )
+        }
+    }
+}
+
+@Composable
+fun FloatingAbilityButton(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    progress: Float,
+    enabled: Boolean,
+    cooldownText: String?,
+    onClick: () -> Unit,
+    baseSize: Dp,
+    scale: Float,
+    testTag: String,
+    isActive: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    val size = (baseSize.value * scale).coerceAtLeast(42f).dp
+    Box(modifier = modifier) {
+        AbilityCircleButton(
+            icon = icon,
+            label = label,
+            accent = accent,
+            progress = progress,
+            enabled = enabled,
+            cooldownText = cooldownText,
+            onClick = onClick,
+            size = size,
+            testTag = testTag,
+            isActive = isActive,
+        )
+    }
+}

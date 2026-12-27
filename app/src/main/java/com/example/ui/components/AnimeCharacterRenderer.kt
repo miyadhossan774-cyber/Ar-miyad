@@ -63,13 +63,30 @@ fun DrawScope.drawAnimeCharacter(
     maxHealth: Int = 200,
     labelPaint: Paint? = null,
     facingRight: Boolean = true,
+    isBoss: Boolean = false,
+    isFinalBoss: Boolean = false,
 ) {
     val suit = if (animState == PlayerActionAnim.HIT) Color.White else suitColor(appearance)
-    val trim = accentColor(appearance)
+    val trim = if (isFinalBoss) BeaconGold else if (isBoss) HealthCrit else accentColor(appearance)
     val skin = if (animState == PlayerActionAnim.HIT) Color.White else skinColor(appearance)
     val outline = Color(0xFF070C18)
     val outlineW = (unit * 0.032f).coerceAtLeast(1.4f)
     val dir = if (facingRight) 1f else -1f
+
+    // Boss Anime Leader pulsing power aura!
+    if (isBoss) {
+        val auraColor = if (isFinalBoss) BeaconGold else HealthCrit
+        val pulse = 1.0f + sin(phase * 3f) * 0.12f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(auraColor.copy(alpha = 0.42f), auraColor.copy(alpha = 0.08f), Color.Transparent),
+                center = Offset(cx, cy),
+                radius = unit * 1.48f * pulse,
+            ),
+            radius = unit * 1.48f * pulse,
+            center = Offset(cx, cy),
+        )
+    }
 
     // Smooth expressive anime animation parameters
     val isRunning = animState == PlayerActionAnim.MOVE

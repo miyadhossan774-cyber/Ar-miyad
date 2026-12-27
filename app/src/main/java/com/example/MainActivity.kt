@@ -21,14 +21,17 @@ import com.example.model.GameScreen
 import com.example.ui.screens.BackgroundSelectScreen
 import com.example.ui.screens.CharacterCustomizeScreen
 import com.example.ui.screens.GameplayHudScreen
+import com.example.ui.screens.HudCustomizeScreen
 import com.example.ui.screens.InGameBackgroundPickerDialog
 import com.example.ui.screens.LaunchScreen
 import com.example.ui.screens.LobbyBrowserScreen
 import com.example.ui.screens.MainMenuScreen
 import com.example.ui.screens.MatchResultScreen
 import com.example.ui.screens.ModeSelectScreen
+import com.example.ui.screens.ProfileAndRankScreen
 import com.example.ui.screens.RoomLobbyScreen
 import com.example.ui.screens.SettingsDialog
+import com.example.ui.screens.SoloChallengeIntroDialog
 import com.example.ui.screens.WaitingForPlayersScreen
 import com.example.ui.theme.ArenaVoid
 import com.example.ui.theme.MyApplicationTheme
@@ -81,9 +84,11 @@ fun ArArenaApp(gameManager: GameManager) {
             state = state,
             onCreateRoom = { gameManager.navigateTo(GameScreen.MODE_SELECT) },
             onJoinRoom = { gameManager.navigateTo(GameScreen.LOBBY_BROWSER) },
-            onSoloArena = { gameManager.startSoloArena() },
+            onSoloArena = { gameManager.openSoloChallengeIntro() },
             onOpenCustomize = { gameManager.openCustomizer() },
             onOpenBackgrounds = { gameManager.openBackgroundSelector() },
+            onOpenProfile = { gameManager.openProfile() },
+            onOpenHudCustomize = { gameManager.openHudCustomizer() },
             onOpenSettings = { gameManager.setSettingsDialogVisible(true) },
         )
         GameScreen.MODE_SELECT -> ModeSelectScreen(
@@ -116,6 +121,20 @@ fun ArArenaApp(gameManager: GameManager) {
             onSelectBackground = { gameManager.selectBackground(it) },
             onBack = { gameManager.handleBack() },
         )
+        GameScreen.PROFILE -> ProfileAndRankScreen(
+            state = state,
+            onPickAvatarUri = { gameManager.saveAvatarFromUri(it) },
+            onSaveCallsign = { gameManager.savePlayerName(it) },
+            onOpenHudCustomize = { gameManager.openHudCustomizer() },
+            onOpenOutfitCustomize = { gameManager.openCustomizer() },
+            onBack = { gameManager.handleBack() },
+        )
+        GameScreen.HUD_CUSTOMIZE -> HudCustomizeScreen(
+            background = state.activeBackground,
+            initialLayout = state.settings.hudLayout,
+            onSaveLayout = { gameManager.saveHudLayout(it) },
+            onBack = { gameManager.handleBack() },
+        )
         GameScreen.WAITING_FOR_PLAYERS -> WaitingForPlayersScreen(
             state = state,
             onLeave = { gameManager.leaveRoomToMenu() },
@@ -123,6 +142,7 @@ fun ArArenaApp(gameManager: GameManager) {
         GameScreen.GAMEPLAY -> GameplayHudScreen(
             state = state,
             onJoystickMove = { x, y -> gameManager.setJoystickInput(x, y) },
+            onAimInputChanged = { yawDir, pitchDir -> gameManager.setAimButtonInput(yawDir, pitchDir) },
             onTouchLookDelta = { dx, dy -> gameManager.onTouchLookDelta(dx, dy) },
             onFire = { gameManager.fireWeapon() },
             onPulse = { gameManager.firePulseAbility() },
@@ -135,6 +155,7 @@ fun ArArenaApp(gameManager: GameManager) {
             onTogglePlayerList = { gameManager.setPlayerListVisible(!state.showPlayerListOverlay) },
             onOpenMapPicker = { gameManager.setInGameMapPickerVisible(true) },
             onOpenCustomize = { gameManager.openCustomizer() },
+            onOpenHudCustomize = { gameManager.openHudCustomizer() },
             onOpenSettings = { gameManager.setSettingsDialogVisible(true) },
             onRecenterView = { gameManager.recenterCameraView() },
             onLeaveMatch = { gameManager.leaveRoomToMenu() },
@@ -142,8 +163,17 @@ fun ArArenaApp(gameManager: GameManager) {
         GameScreen.MATCH_RESULT -> MatchResultScreen(
             state = state,
             onReturnToLobby = { gameManager.returnToLobby() },
-            onPlayAgainSolo = { gameManager.startSoloArena() },
+            onPlayAgainSolo = { gameManager.startSoloArena(1) },
             onMainMenu = { gameManager.leaveRoomToMenu() },
+        )
+    }
+
+    if (state.showSoloChallengeIntro) {
+        SoloChallengeIntroDialog(
+            bestLevel = state.settings.bestSoloLevel,
+            onStartLevel1 = { gameManager.startSoloArena(1) },
+            onContinueBest = { gameManager.startSoloArena(state.settings.bestSoloLevel) },
+            onDismiss = { gameManager.dismissSoloChallengeIntro() },
         )
     }
 
@@ -153,6 +183,8 @@ fun ArArenaApp(gameManager: GameManager) {
             onSave = { gameManager.updateSettings(it) },
             onOpenCustomize = { gameManager.openCustomizer() },
             onOpenBackgrounds = { gameManager.openBackgroundSelector() },
+            onOpenProfile = { gameManager.openProfile() },
+            onOpenHudCustomize = { gameManager.openHudCustomizer() },
             onDismiss = { gameManager.setSettingsDialogVisible(false) },
         )
     }

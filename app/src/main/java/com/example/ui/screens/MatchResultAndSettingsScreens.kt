@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.manager.MatchManager
 import com.example.model.ArenaSettings
 import com.example.model.GameUiState
 import com.example.model.Team
@@ -72,21 +74,25 @@ fun MatchResultScreen(
     onMainMenu: () -> Unit,
 ) {
     val result = state.matchResult
-    val isSolo = result?.isSoloMode == true || state.isSoloGameOver
-    val isGameOver = result?.isGameOver == true || state.isSoloGameOver
+    val isChampion = result?.isChampionVictory == true || state.isFinalBossVictory
+    val isSolo = result?.isSoloMode == true || state.isSoloGameOver || isChampion
+    val isGameOver = !isChampion && (result?.isGameOver == true || state.isSoloGameOver)
     val localTeam = state.localPlayer?.team ?: Team.ALPHA
     val headline = when {
+        isChampion -> "CHAMPION!"
         isGameOver -> "GAME OVER"
         result == null || result.winningTeam == Team.UNASSIGNED -> "DRAW"
         result.winningTeam == localTeam -> "VICTORY"
         else -> "DEFEAT"
     }
     val headlineColor = when (headline) {
+        "CHAMPION!" -> BeaconGold
         "VICTORY" -> HealthGreen
         "GAME OVER" -> HealthCrit
         "DEFEAT" -> OmegaCoral
         else -> BeaconGold
     }
+    val rankMsg = result?.rankUpdateMessage
 
     Box(modifier = Modifier.fillMaxSize()) {
         HeroBackdrop(background = state.activeBackground)
@@ -117,7 +123,8 @@ fun MatchResultScreen(
                         )
                         Text(
                             text = if (isSolo) {
-                                "SINGLE PLAY  •  OUT OF LIVES  •  WAVE ${result?.waveReached ?: state.waveNumber}  •  ${state.activeBackground.displayName}  •  ${formatClock(result?.durationPlayedSec ?: 0)}"
+                                val reason = if (isChampion) "LEVEL 100 CLEARED" else "OUT OF LIVES"
+                                "SINGLE PLAY  •  $reason  •  LV.${result?.waveReached ?: state.waveNumber}/${MatchManager.MAX_SOLO_LEVEL}  •  ${formatClock(result?.durationPlayedSec ?: 0)}"
                             } else {
                                 "${result?.mode?.displayLabel ?: "MATCH"}  •  ${state.activeBackground.displayName}  •  ${formatClock(result?.durationPlayedSec ?: 0)}  •  MVP ${result?.mvpName ?: "—"}"
                             },
@@ -139,6 +146,30 @@ fun MatchResultScreen(
                             Text("OMEGA ${result?.omegaScore ?: state.omegaScore}", style = MaterialTheme.typography.titleLarge, color = OmegaCoral)
                         }
                     }
+                }
+            }
+
+            if (!rankMsg.isNullOrBlank()) {
+                val pillColor = when {
+                    rankMsg.contains("RANK UP") -> HealthGreen
+                    rankMsg.contains("RANK DOWN") -> HealthCrit
+                    else -> BeaconGold
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CutCornerShape(6.dp))
+                        .background(ArenaVoid.copy(alpha = 0.85f))
+                        .border(1.5.dp, pillColor, CutCornerShape(6.dp))
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
+                        .testTag("result_rank_banner"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = rankMsg,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = pillColor,
+                    )
                 }
             }
 
@@ -169,15 +200,15 @@ fun MatchResultScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             SoloSummaryStatCard(
-                                label = "WAVE REACHED",
-                                value = "${result?.waveReached ?: state.waveNumber}",
+                                label = "LEVEL REACHED",
+                                value = "${result?.waveReached ?: state.waveNumber}/100",
                                 accent = HealthGreen,
                                 modifier = Modifier.weight(1f),
                             )
                             SoloSummaryStatCard(
-                                label = "LIVES LEFT",
-                                value = "0 / ${state.soloMaxLives}",
-                                accent = HealthCrit,
+                                label = if (isChampion) "RANK" else "LIVES LEFT",
+                                value = if (isChampion) state.settings.rank.tier.displayName else "0 / ${state.soloMaxLives}",
+                                accent = if (isChampion) BeaconGold else HealthCrit,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -280,7 +311,7 @@ private fun SoloSummaryStatCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(label, style = MaterialTheme.typography.labelMedium, color = InkSecondary)
-            Text(value, style = MaterialTheme.typography.displayMedium, color = accent)
+            Text(value, style = MaterialTheme.typography.headlineLarge, color = accent, maxLines = 1)
         }
     }
 }
@@ -291,10 +322,11 @@ fun SettingsDialog(
     onSave: (ArenaSettings) -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenBackgrounds: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenHudCustomize: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember(state.settings.playerName) { mutableStateOf(state.settings.playerName) }
-    var useGyro by remember(state.settings.useGyroTracking) { mutableStateOf(state.settings.useGyroTracking) }
     var haptics by remember(state.settings.hapticsEnabled) { mutableStateOf(state.settings.hapticsEnabled) }
     var showGrid by remember(state.settings.showArenaGrid) { mutableStateOf(state.settings.showArenaGrid) }
     var sensitivity by remember(state.settings.lookSensitivity) { mutableFloatStateOf(state.settings.lookSensitivity) }
@@ -306,7 +338,7 @@ fun SettingsDialog(
         TacticalPanel(
             borderColor = AlphaCyan,
             backgroundColor = ArenaVoid.copy(alpha = 0.96f),
-            modifier = Modifier.width(620.dp).padding(16.dp),
+            modifier = Modifier.width(640.dp).padding(16.dp),
         ) {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
@@ -340,18 +372,49 @@ fun SettingsDialog(
                             valueRange = 0.4f..2.2f,
                             colors = SliderDefaults.colors(thumbColor = AlphaCyan, activeTrackColor = AlphaCyan),
                         )
-                        Text(
-                            text = "DAMAGE: HEAD 200 (KO) • BODY 30 • ARM/LEG 25",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = BeaconGold,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CutCornerShape(6.dp))
+                                .background(ArenaPanelSolid)
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "CONTROL: JOYSTICK + TOUCH SWIPE (NO PHONE TILT)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BeaconGold,
+                            )
+                        }
                     }
 
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SettingToggleRow("Gyro Aiming", useGyro) { useGyro = it }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         SettingToggleRow("Tactical Haptics", haptics) { haptics = it }
                         SettingToggleRow("Arena Floor Grid", showGrid) { showGrid = it }
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TacticalButton(
+                                text = "PROFILE",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenProfile()
+                                },
+                                accent = AlphaCyan,
+                                filled = false,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_profile_button",
+                            )
+                            TacticalButton(
+                                text = "BUTTONS",
+                                onClick = {
+                                    onDismiss()
+                                    onOpenHudCustomize()
+                                },
+                                accent = BeaconGold,
+                                filled = false,
+                                modifier = Modifier.weight(1f),
+                                testTag = "settings_buttons_button",
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TacticalButton(
                                 text = "OUTFIT",
@@ -369,7 +432,7 @@ fun SettingsDialog(
                                     onDismiss()
                                     onOpenBackgrounds()
                                 },
-                                accent = BeaconGold,
+                                accent = OmegaCoral,
                                 filled = false,
                                 modifier = Modifier.weight(1f),
                             )
@@ -388,7 +451,7 @@ fun SettingsDialog(
                             onSave(
                                 state.settings.copy(
                                     playerName = name,
-                                    useGyroTracking = useGyro,
+                                    useGyroTracking = false,
                                     hapticsEnabled = haptics,
                                     lookSensitivity = sensitivity,
                                     showArenaGrid = showGrid,

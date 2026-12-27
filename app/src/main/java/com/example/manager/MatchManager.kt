@@ -46,6 +46,9 @@ data class SimulationStepResult(
     val aiDamageCurrent: Int = 14,
     val reinforcementSpawned: Boolean = false,
     val nextReinforceTimerSec: Float = 18f,
+    val isBossLevel: Boolean = false,
+    val isFinalBossVictory: Boolean = false,
+    val bossDefeatedThisStep: Boolean = false,
 )
 
 /**
@@ -61,6 +64,46 @@ class MatchManager(
         "AKIRA", "VALK-7", "KAGE", "RYUJI", "SORA",
         "NOVA", "ZERO", "REN", "HANA", "KAI",
     )
+
+    companion object {
+        const val MAX_SOLO_LEVEL = 100
+
+        fun isBossLevel(level: Int): Boolean = level in 1..MAX_SOLO_LEVEL && level % 5 == 0
+        fun isFinalBossLevel(level: Int): Boolean = level >= MAX_SOLO_LEVEL
+
+        fun hitsObstacleStatic(x: Float, y: Float, z: Float, obstacles: List<ArenaObstacle>): Boolean {
+            for (obs in obstacles) {
+                if (y <= obs.height &&
+                    abs(x - obs.x) <= obs.width * 0.5f &&
+                    abs(z - obs.z) <= obs.depth * 0.5f
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        /**
+         * Public static line-of-sight helper shared by simulation AND 3D renderer
+         * so solid walls strictly hide enemies & projectiles behind them!
+         */
+        fun hasLineOfSightStatic(
+            x1: Float, y1: Float, z1: Float,
+            x2: Float, y2: Float, z2: Float,
+            obstacles: List<ArenaObstacle>,
+        ): Boolean {
+            val dist = hypot((x2 - x1).toDouble(), (z2 - z1).toDouble()).toFloat()
+            val steps = (dist / 0.40f).toInt().coerceIn(6, 72)
+            for (s in 1 until steps) {
+                val t = s.toFloat() / steps
+                val sx = x1 + (x2 - x1) * t
+                val sy = y1 + (y2 - y1) * t
+                val sz = z1 + (z2 - z1) * t
+                if (hitsObstacleStatic(sx, sy, sz, obstacles)) return false
+            }
+            return true
+        }
+    }
 
     /**
      * 18 spacious, symmetrical solid walls & bunkers across the 52m x 52m arena
@@ -175,6 +218,43 @@ class MatchManager(
                 aiStrafeDir = if (idx % 2 == 0) 1f else -1f,
                 aiStrafeTimerSec = 1.2f + (idx % 3) * 0.5f,
             )
+        }.let { minions ->
+            if (!isBossLevel(waveNumber)) {
+                minions
+            } else {
+                val finalBoss = isFinalBossLevel(waveNumber)
+                val bossHp = if (finalBoss) 2400 else 420 + waveNumber * 14
+                val bossTitle = if (finalBoss) "LVL 100 OVERLORD" else "LV.$waveNumber LEADER"
+                val bossName = if (finalBoss) "APEX OVERLORD" else "${aiNames[waveNumber % aiNames.size]} LEADER"
+                val boss = PlayerState(
+                    id = if (finalBoss) "BOSS-100" else "BOSS-L$waveNumber",
+                    name = bossName,
+                    team = Team.OMEGA,
+                    x = 0f,
+                    y = 0f,
+                    z = 19.5f,
+                    yaw = 180f,
+                    health = bossHp,
+                    maxHealth = bossHp,
+                    isTargetDrone = true,
+                    isBoss = true,
+                    isFinalBoss = finalBoss,
+                    bossScale = if (finalBoss) 1.95f else 1.55f,
+                    bossTitle = bossTitle,
+                    appearance = CharacterAppearance(
+                        outfit = if (finalBoss) OutfitStyle.MECHA else OutfitStyle.RONIN,
+                        hairStyle = if (finalBoss) HairStyle.CROWN else HairStyle.HORNS,
+                        suitColorIndex = if (finalBoss) 7 else 2, // Onyx / Crimson Boss Armor
+                        accentColorIndex = if (finalBoss) 2 else 1, // Gold / Flame Red glow
+                        skinToneIndex = 1,
+                    ),
+                    aiFireCooldownSec = if (finalBoss) 0.75f else (1.35f - (waveNumber / 25f) * 0.25f).coerceAtLeast(0.75f),
+                    aiStrafeDir = 1f,
+                    aiStrafeTimerSec = 1.6f,
+                )
+                val escortCap = if (finalBoss) 2 else (1 + waveNumber / 25).coerceAtMost(3)
+                listOf(boss) + minions.take(escortCap)
+            }
         }
     }
 
@@ -222,18 +302,7 @@ class MatchManager(
         x1: Float, y1: Float, z1: Float,
         x2: Float, y2: Float, z2: Float,
         obstacles: List<ArenaObstacle>,
-    ): Boolean {
-        val dist = hypot((x2 - x1).toDouble(), (z2 - z1).toDouble()).toFloat()
-        val steps = (dist / 0.55f).toInt().coerceIn(4, 56)
-        for (s in 1 until steps) {
-            val t = s.toFloat() / steps
-            val sx = x1 + (x2 - x1) * t
-            val sy = y1 + (y2 - y1) * t
-            val sz = z1 + (z2 - z1) * t
-            if (hitsObstacle(sx, sy, sz, obstacles)) return false
-        }
-        return true
-    }
+    ): Boolean = hasLineOfSightStatic(x1, y1, z1, x2, y2, z2, obstacles)
 
     fun isPointBehindCover(
         localPlayer: PlayerState,
@@ -253,13 +322,14 @@ class MatchManager(
     }
 
     /**
-     * Anatomical hitbox zones:
-     * - HEAD: 200 HP instant KO
+     * Anatomical hitbox zones scaled smoothly for giant Boss Anime Leaders!
+     * - HEAD: 200 HP instant KO on normal enemies (240 dmg on Bosses)
      * - BODY: 30 HP
      * - ARM / HAND: 25 HP
      * - LEG / FOOT: 25 HP
      */
     fun classifyHitZone(px: Float, py: Float, pz: Float, target: PlayerState): HitZone? {
+        val s = target.bossScale.coerceIn(1f, 2.1f)
         val dx = px - target.x
         val dz = pz - target.z
         val horizDist = hypot(dx.toDouble(), dz.toDouble()).toFloat()
@@ -273,10 +343,10 @@ class MatchManager(
         val lateralOffset = abs(dx * rightX + dz * rightZ)
         val depthOffset = abs(dx * forwardX + dz * forwardZ)
 
-        if (py in 1.56f..2.18f && horizDist <= 0.36f) return HitZone.HEAD
-        if (py in 0.86f..1.56f && lateralOffset <= 0.28f && depthOffset <= 0.42f) return HitZone.BODY
-        if (py in 0.84f..1.56f && lateralOffset in 0.28f..0.82f && depthOffset <= 0.45f) return HitZone.ARM
-        if (py in 0.0f..0.86f && horizDist <= 0.52f) return HitZone.LEG
+        if (py in (1.56f * s)..(2.22f * s) && horizDist <= 0.36f * s) return HitZone.HEAD
+        if (py in (0.86f * s)..(1.56f * s) && lateralOffset <= 0.28f * s && depthOffset <= 0.42f * s) return HitZone.BODY
+        if (py in (0.84f * s)..(1.56f * s) && lateralOffset in (0.28f * s)..(0.82f * s) && depthOffset <= 0.45f * s) return HitZone.ARM
+        if (py in 0.0f..(0.86f * s) && horizDist <= 0.52f * s) return HitZone.LEG
         return null
     }
 
@@ -496,10 +566,20 @@ class MatchManager(
                     }
 
                     if (zone != null) {
-                        // AI attack damage climbs gradually over time & waves (still blocking unfair instant headshots behind cover)
-                        val shooterIsAi = updatedPlayers.firstOrNull { it.id == pr.ownerId }?.isTargetDrone == true
+                        val shooterObj = updatedPlayers.firstOrNull { it.id == pr.ownerId }
+                        val shooterIsAi = shooterObj?.isTargetDrone == true
+                        val shooterIsBoss = shooterObj?.isBoss == true
                         val resolvedZone = if (shooterIsAi && zone == HitZone.HEAD) HitZone.BODY else zone
-                        val overrideDmg = if (shooterIsAi) currentAiDamage else null
+                        val bossDmg = when {
+                            shooterIsBoss && shooterObj?.isFinalBoss == true -> (currentAiDamage * 1.45f).toInt()
+                            shooterIsBoss -> (currentAiDamage * 1.25f).toInt()
+                            else -> currentAiDamage
+                        }
+                        val overrideDmg = when {
+                            shooterIsAi -> bossDmg
+                            target.isBoss && resolvedZone == HitZone.HEAD -> if (target.isFinalBoss) 260 else 220
+                            else -> null
+                        }
                         val dmgResult = healthManager.applyZoneDamage(target, resolvedZone, overrideDmg)
                         updatedPlayers[i] = dmgResult.updatedVictim
 
@@ -519,7 +599,7 @@ class MatchManager(
                             FloatingHitText(
                                 id = UUID.randomUUID().toString().take(6),
                                 x = target.x,
-                                y = if (resolvedZone == HitZone.HEAD) 2.25f else 1.55f,
+                                y = (if (resolvedZone == HitZone.HEAD) 2.25f else 1.55f) * target.bossScale,
                                 z = target.z,
                                 text = label,
                                 isCrit = resolvedZone == HitZone.HEAD,
@@ -530,6 +610,8 @@ class MatchManager(
                         if (shooterIdx >= 0) {
                             val shooter = updatedPlayers[shooterIdx]
                             val bonusScore = when {
+                                dmgResult.eliminated && target.isFinalBoss -> 2000
+                                dmgResult.eliminated && target.isBoss -> 500
                                 dmgResult.eliminated && resolvedZone == HitZone.HEAD -> 150
                                 dmgResult.eliminated -> 100
                                 else -> 15
@@ -557,7 +639,7 @@ class MatchManager(
                                         killerTeam = shooter.team,
                                         victimName = target.name,
                                         victimTeam = target.team,
-                                        method = resolvedZone.label,
+                                        method = if (target.isBoss) "BOSS KO" else resolvedZone.label,
                                     ),
                                 )
                             }
@@ -575,28 +657,43 @@ class MatchManager(
             }
         }
 
-        // Gradual Wave + Time-Based Reinforcement Escalation!
+        // Gradual 1..100 Level Campaign + Big Anime Boss every 5 Levels + Level 100 Final Boss!
+        var isFinalVictory = false
+        var bossClearedThisStep = false
         if (isSoloWaveMode && !soloGameOver) {
             val aliveEnemies = updatedPlayers.count { it.isTargetDrone && it.isAlive }
             if (aliveEnemies == 0) {
-                nextWave++
-                val existingIds = updatedPlayers.map { it.id }.toSet()
-                updatedPlayers.removeAll { it.isTargetDrone }
-                val newWave = buildWaveEnemies(nextWave, existingIds, elapsedSec)
-                updatedPlayers.addAll(newWave)
-                nextWaveKillsLeft = newWave.size
-                val nextThreat = computeThreatLevel(elapsedSec, nextWave)
-                nextReinforceTimer = enemyReinforceIntervalSec(nextThreat)
-                waveBanner = "WAVE $nextWave • ${newWave.size} ANIME • LV.$nextThreat!"
-                // Small tactical heal between waves (+40 HP)
-                val localIdx = updatedPlayers.indexOfFirst { it.id == localPlayerId }
-                if (localIdx >= 0 && updatedPlayers[localIdx].isAlive) {
-                    updatedPlayers[localIdx] = healthManager.heal(updatedPlayers[localIdx], 40)
+                if (isBossLevel(nextWave)) bossClearedThisStep = true
+                if (isFinalBossLevel(nextWave)) {
+                    isFinalVictory = true
+                    waveBanner = "CHAMPION! LEVEL 100 BOSS DEFEATED!"
+                } else {
+                    nextWave = (nextWave + 1).coerceAtMost(MAX_SOLO_LEVEL)
+                    val existingIds = updatedPlayers.map { it.id }.toSet()
+                    updatedPlayers.removeAll { it.isTargetDrone }
+                    val newWave = buildWaveEnemies(nextWave, existingIds, elapsedSec)
+                    updatedPlayers.addAll(newWave)
+                    nextWaveKillsLeft = newWave.size
+                    val nextThreat = computeThreatLevel(elapsedSec, nextWave)
+                    nextReinforceTimer = enemyReinforceIntervalSec(nextThreat)
+                    waveBanner = when {
+                        isFinalBossLevel(nextWave) -> "LEVEL 100 FINAL BOSS: APEX OVERLORD!"
+                        isBossLevel(nextWave) -> "BOSS LEVEL $nextWave! BIG ANIME LEADER!"
+                        else -> "LEVEL $nextWave • ${newWave.size} ANIME ENEMIES!"
+                    }
+                    // Tactical heal between levels (+50 HP after boss, +40 HP regular)
+                    val localIdx = updatedPlayers.indexOfFirst { it.id == localPlayerId }
+                    if (localIdx >= 0 && updatedPlayers[localIdx].isAlive) {
+                        updatedPlayers[localIdx] = healthManager.heal(
+                            updatedPlayers[localIdx],
+                            if (bossClearedThisStep) 80 else 40,
+                        )
+                    }
                 }
             } else {
                 // Over time, fresh attacking enemies keep arriving up to maxActiveEnemies
                 nextReinforceTimer -= deltaSec
-                if (nextReinforceTimer <= 0f) {
+                if (nextReinforceTimer <= 0f && !isFinalBossLevel(nextWave)) {
                     val targetCap = maxActiveEnemies(elapsedSec, nextWave)
                     if (aliveEnemies < targetCap) {
                         val existingIds = updatedPlayers.map { it.id }.toSet()
@@ -645,7 +742,7 @@ class MatchManager(
 
         val (alphaScore, omegaScore) = teamManager.computeTeamScores(updatedPlayers)
         val matchEnded = if (isSoloWaveMode) {
-            soloGameOver
+            soloGameOver || isFinalVictory
         } else {
             timeRemainingSec <= 0 || alphaScore >= mode.targetKills || omegaScore >= mode.targetKills
         }
@@ -676,6 +773,9 @@ class MatchManager(
             aiDamageCurrent = if (isSoloWaveMode) aiAttackDamage(computeThreatLevel(elapsedSec, nextWave)) else 14,
             reinforcementSpawned = reinforcementSpawned,
             nextReinforceTimerSec = nextReinforceTimer,
+            isBossLevel = isSoloWaveMode && isBossLevel(nextWave),
+            isFinalBossVictory = isFinalVictory,
+            bossDefeatedThisStep = bossClearedThisStep,
         )
     }
 
@@ -695,14 +795,17 @@ class MatchManager(
         timeRemainingSec: Int,
         isSoloMode: Boolean = false,
         isGameOver: Boolean = false,
+        isChampionVictory: Boolean = false,
         waveReached: Int = 1,
         soloKills: Int = 0,
         soloScore: Int = 0,
         durationOverrideSec: Int? = null,
+        rankUpdateMessage: String? = null,
     ): MatchResultSummary {
         val standings = players.sortedWith(compareByDescending<PlayerState> { it.score }.thenByDescending { it.kills })
         val mvp = standings.firstOrNull()
         val winner = when {
+            isChampionVictory -> Team.ALPHA
             isGameOver -> Team.OMEGA
             else -> teamManager.determineWinner(alphaScore, omegaScore)
         }
@@ -717,23 +820,16 @@ class MatchManager(
             standings = standings,
             isSoloMode = isSoloMode,
             isGameOver = isGameOver,
+            isChampionVictory = isChampionVictory,
             waveReached = waveReached,
             soloKills = soloKills,
             soloScore = soloScore,
+            rankUpdateMessage = rankUpdateMessage,
         )
     }
 
-    private fun hitsObstacle(x: Float, y: Float, z: Float, obstacles: List<ArenaObstacle>): Boolean {
-        for (obs in obstacles) {
-            if (y <= obs.height &&
-                abs(x - obs.x) <= obs.width * 0.5f &&
-                abs(z - obs.z) <= obs.depth * 0.5f
-            ) {
-                return true
-            }
-        }
-        return false
-    }
+    private fun hitsObstacle(x: Float, y: Float, z: Float, obstacles: List<ArenaObstacle>): Boolean =
+        hitsObstacleStatic(x, y, z, obstacles)
 
     private fun collidesWithObstacle(x: Float, z: Float, obstacles: List<ArenaObstacle>, radius: Float): Boolean {
         for (obs in obstacles) {

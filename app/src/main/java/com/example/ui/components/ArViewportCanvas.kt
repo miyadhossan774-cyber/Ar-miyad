@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.manager.ARManager
+import com.example.manager.MatchManager
 import com.example.model.ArenaBackground
 import com.example.model.ArenaBeacon
 import com.example.model.ArenaObstacle
@@ -205,22 +206,31 @@ fun ArArenaOverlayCanvas(
         }
 
         players.filter { !it.isLocal && it.id != localPlayer?.id && it.isAlive }.forEach { other ->
-            val p = ARManager.projectWorldToScreen(other.x, 1.0f, other.z, camX, camY, camZ, camYawDeg, camPitchDeg, w, h)
+            val eyeY = if (other.isBoss) 2.2f * other.bossScale else 1.55f
+            val visibleOverWall = MatchManager.hasLineOfSightStatic(camX, camY, camZ, other.x, eyeY, other.z, obstacles) ||
+                MatchManager.hasLineOfSightStatic(camX, camY, camZ, other.x, 1.35f, other.z, obstacles)
+            if (!visibleOverWall) return@forEach
+
+            val centerY = 1.0f * other.bossScale
+            val p = ARManager.projectWorldToScreen(other.x, centerY, other.z, camX, camY, camZ, camYawDeg, camPitchDeg, w, h)
             if (p.isVisible) {
+                val baseUnit = (p.scale * 0.90f * other.bossScale).coerceIn(18f, if (other.isBoss) 320f else 195f)
                 renderQueue.add(p.depth to {
                     drawAnimeCharacter(
                         appearance = other.appearance,
                         animState = other.animState,
                         cx = p.screenX,
                         cy = p.screenY,
-                        unit = (p.scale * 0.90f).coerceIn(18f, 195f),
+                        unit = baseUnit,
                         phase = animPhase,
                         shieldActive = other.shieldActive,
-                        teamRingColor = other.teamRingColor(),
-                        overheadName = other.name,
+                        teamRingColor = if (other.isFinalBoss) BeaconGold else if (other.isBoss) HealthCrit else other.teamRingColor(),
+                        overheadName = if (other.isBoss) "★ ${other.bossTitle ?: other.name}" else other.name,
                         health = other.health,
                         maxHealth = other.maxHealth,
                         labelPaint = labelPaint,
+                        isBoss = other.isBoss,
+                        isFinalBoss = other.isFinalBoss,
                     )
                 })
             }
@@ -229,8 +239,9 @@ fun ArArenaOverlayCanvas(
         renderQueue.sortByDescending { it.first }
         renderQueue.forEach { it.second() }
 
-        // Plasma Projectiles & Pulses
+        // Plasma Projectiles & Pulses (strictly occluded by solid walls!)
         projectiles.forEach { pr ->
+            if (!MatchManager.hasLineOfSightStatic(camX, camY, camZ, pr.x, pr.y, pr.z, obstacles)) return@forEach
             val proj = ARManager.projectWorldToScreen(pr.x, pr.y, pr.z, camX, camY, camZ, camYawDeg, camPitchDeg, w, h)
             if (proj.isVisible) {
                 val color = if (pr.isPulse) BeaconGold else teamAccentColor(pr.team)
@@ -241,8 +252,9 @@ fun ArArenaOverlayCanvas(
             }
         }
 
-        // Floating Hit Zone Damage Callouts (HEADSHOT -200! / BODY -30 / ARM -25 / LEG -25)
+        // Floating Hit Zone Damage Callouts (hidden behind solid walls)
         hitTexts.forEach { ht ->
+            if (!MatchManager.hasLineOfSightStatic(camX, camY, camZ, ht.x, ht.y, ht.z, obstacles)) return@forEach
             val pt = ARManager.projectWorldToScreen(ht.x, ht.y, ht.z, camX, camY, camZ, camYawDeg, camPitchDeg, w, h)
             if (pt.isVisible) {
                 val alpha = (ht.lifeSec / 1.0f).coerceIn(0f, 1f)
@@ -413,8 +425,8 @@ private fun DrawScope.drawObstaclePillar(
         Team.OMEGA -> OmegaCoral
         Team.UNASSIGNED -> defaultAccent
     }
-    val wallBodyDark = if (obs.isSolidWall) Color(0xEC162238) else Color(0xCC1E304B)
-    val wallBodyShade = if (obs.isSolidWall) Color(0xEC0E1729) else Color(0xCC142238)
+    val wallBodyDark = if (obs.isSolidWall) Color(0xFF142136) else Color(0xF01E304B)
+    val wallBodyShade = if (obs.isSolidWall) Color(0xFF0C1526) else Color(0xF0142238)
 
     for (i in 0..3) {
         val next = (i + 1) % 4

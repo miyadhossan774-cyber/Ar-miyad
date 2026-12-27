@@ -1,6 +1,7 @@
 package com.example.manager
 
 import android.app.Application
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -63,6 +64,10 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
     private var joyInputX = 0f
     @Volatile
     private var joyInputY = 0f
+    @Volatile
+    private var aimBtnYaw = 0f
+    @Volatile
+    private var aimBtnPitch = 0f
     private var gameLoopJob: Job? = null
     private var pruneRoomsJob: Job? = null
     private var matchElapsedSec = 0f
@@ -74,6 +79,8 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
     private var lastThreatLevel = 1
     private var returnFromCustomizeScreen: GameScreen = GameScreen.MAIN_MENU
     private var returnFromBgSelectScreen: GameScreen = GameScreen.MAIN_MENU
+    private var returnFromProfileScreen: GameScreen = GameScreen.MAIN_MENU
+    private var returnFromHudCustomizeScreen: GameScreen = GameScreen.MAIN_MENU
 
     init {
         viewModelScope.launch {
@@ -90,7 +97,7 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 )
             }
             settingsRepo.settingsFlow.collect { saved ->
-                arManager.useGyro = saved.useGyroTracking
+                arManager.useGyro = false
                 _uiState.update { state ->
                     val resolvedBg = if (state.networkRole == NetworkRole.CLIENT) {
                         state.activeBackground
@@ -141,8 +148,30 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         navigateTo(GameScreen.BACKGROUND_SELECT)
     }
 
+    fun openProfile() {
+        returnFromProfileScreen = _uiState.value.screen
+        navigateTo(GameScreen.PROFILE)
+    }
+
+    fun openHudCustomizer() {
+        returnFromHudCustomizeScreen = _uiState.value.screen
+        navigateTo(GameScreen.HUD_CUSTOMIZE)
+    }
+
+    fun openSoloChallengeIntro() {
+        _uiState.update { it.copy(showSoloChallengeIntro = true) }
+    }
+
+    fun dismissSoloChallengeIntro() {
+        _uiState.update { it.copy(showSoloChallengeIntro = false) }
+    }
+
     fun handleBack(): Boolean {
         val current = _uiState.value
+        if (current.showSoloChallengeIntro) {
+            dismissSoloChallengeIntro()
+            return true
+        }
         if (current.showMapPickerInGame) {
             setInGameMapPickerVisible(false)
             return true
@@ -170,6 +199,12 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             }
             GameScreen.BACKGROUND_SELECT -> {
                 navigateTo(returnFromBgSelectScreen); true
+            }
+            GameScreen.PROFILE -> {
+                navigateTo(returnFromProfileScreen); true
+            }
+            GameScreen.HUD_CUSTOMIZE -> {
+                navigateTo(returnFromHudCustomizeScreen); true
             }
             GameScreen.ROOM_LOBBY, GameScreen.WAITING_FOR_PLAYERS -> {
                 leaveRoomToMenu(); true
@@ -246,6 +281,61 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         _uiState.update { it.copy(showMapPickerInGame = visible) }
     }
 
+    fun saveAvatarFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = settingsRepo.copyAvatarFromPickerUri(uri) ?: return@launch
+            val updated = _uiState.value.settings.copy(profileAvatarPath = savedPath)
+            _uiState.update { it.copy(settings = updated, bannerMessage = "Profile photo updated!") }
+            settingsRepo.updateSettings(updated)
+        }
+    }
+
+    fun savePlayerName(newName: String) {
+        val sanitized = newName.trim().uppercase().take(14).ifBlank { "STRIKER" }
+        val updated = _uiState.value.settings.copy(playerName = sanitized)
+        _uiState.update { s ->
+            s.copy(
+                settings = updated,
+                players = s.players.map { if (it.id == s.localPlayerId) it.copy(name = sanitized) else it },
+                bannerMessage = "Name saved: $sanitized",
+            )
+        }
+        viewModelScope.launch { settingsRepo.updateSettings(updated) }
+    }
+
+    fun saveHudLayout(layout: com.example.model.HudLayoutConfig) {
+        val updated = _uiState.value.settings.copy(hudLayout = layout)
+        _uiState.update { it.copy(settings = updated, bannerMessage = "Button layout saved!") }
+        viewModelScope.launch { settingsRepo.updateSettings(updated) }
+    }
+
+    private fun recordRankWin(): String {
+        val (nextRank, msg) = _uiState.value.settings.rank.applyWin()
+        val updated = _uiState.value.settings.copy(rank = nextRank)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch { settingsRepo.updateSettings(updated) }
+        return msg
+    }
+
+    private fun recordRankLoss(): String {
+        val (nextRank, msg) = _uiState.value.settings.rank.applyLoss()
+        val updated = _uiState.value.settings.copy(rank = nextRank)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch { settingsRepo.updateSettings(updated) }
+        return msg
+    }
+
+    private fun updateSoloBestRecords(level: Int, score: Int) {
+        val cur = _uiState.value.settings
+        val nextBestLevel = maxOf(cur.bestSoloLevel, level.coerceIn(1, MatchManager.MAX_SOLO_LEVEL))
+        val nextBestScore = maxOf(cur.bestSoloScore, score)
+        if (nextBestLevel != cur.bestSoloLevel || nextBestScore != cur.bestSoloScore) {
+            val updated = cur.copy(bestSoloLevel = nextBestLevel, bestSoloScore = nextBestScore)
+            _uiState.update { it.copy(settings = updated) }
+            viewModelScope.launch { settingsRepo.updateSettings(updated) }
+        }
+    }
+
     // ─── Rooms, Modes & Solo Arena ───────────────────────────────────────────
 
     fun selectModeAndCreateRoom(mode: GameMode) {
@@ -304,7 +394,8 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         }
     }
 
-    fun startSoloArena() {
+    fun startSoloArena(startLevel: Int = 1) {
+        val clampedLevel = startLevel.coerceIn(1, MatchManager.MAX_SOLO_LEVEL)
         val state = _uiState.value
         val (sx, sz, syaw) = teamManager.computeSpawnPose(Team.ALPHA, 0)
         val local = PlayerState(
@@ -318,18 +409,24 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             isLocal = true,
             appearance = state.settings.appearance,
         )
-        val waveOne = matchManager.buildWaveEnemies(waveNumber = 1)
+        val waveOne = matchManager.buildWaveEnemies(waveNumber = clampedLevel)
+        val initialThreat = matchManager.computeThreatLevel(0f, clampedLevel)
+        val bossLevel = MatchManager.isBossLevel(clampedLevel)
         matchElapsedSec = 0f
         secondAccumulator = 0f
-        reinforceTimerSec = matchManager.enemyReinforceIntervalSec(1)
-        lastThreatLevel = 1
+        joyInputX = 0f
+        joyInputY = 0f
+        aimBtnYaw = 0f
+        aimBtnPitch = 0f
+        reinforceTimerSec = matchManager.enemyReinforceIntervalSec(initialThreat)
+        lastThreatLevel = initialThreat
         arManager.recenterView()
-        arManager.startTracking()
+        arManager.stopTracking()
         _uiState.update {
             it.copy(
                 selectedMode = GameMode.ONE_V_ONE,
                 activeBackground = state.settings.selectedBackground,
-                roomCode = "WAVE",
+                roomCode = "LVL $clampedLevel",
                 networkRole = NetworkRole.SOLO_ARENA,
                 networkStatus = NetworkStatus.OFFLINE,
                 players = listOf(local) + waveOne,
@@ -338,27 +435,34 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 matchTimeRemainingSec = 600,
                 isMatchActive = true,
                 isPaused = false,
+                showSoloChallengeIntro = false,
                 beacon = ArenaBeacon(),
                 projectiles = emptyList(),
                 hitTexts = emptyList(),
                 killFeed = emptyList(),
-                waveNumber = 1,
+                waveNumber = clampedLevel,
                 waveKillsRemaining = waveOne.size,
                 totalWaveKills = 0,
                 soloLivesRemaining = PlayerState.SOLO_MAX_LIVES,
                 soloMaxLives = PlayerState.SOLO_MAX_LIVES,
                 isSoloGameOver = false,
-                threatLevel = 1,
-                aiDamageCurrent = matchManager.aiAttackDamage(1),
+                isBossLevel = bossLevel,
+                isFinalBossVictory = false,
+                threatLevel = initialThreat,
+                aiDamageCurrent = matchManager.aiAttackDamage(initialThreat),
                 soloElapsedSec = 0,
                 isBehindCover = false,
-                waveBannerText = "WAVE 1 • ${waveOne.size} ANIME ENEMIES!",
+                waveBannerText = when {
+                    MatchManager.isFinalBossLevel(clampedLevel) -> "LEVEL 100 FINAL BOSS: APEX OVERLORD!"
+                    bossLevel -> "BOSS LEVEL $clampedLevel • BIG ANIME LEADER!"
+                    else -> "LEVEL $clampedLevel / 100 • ${waveOne.size} ANIME!"
+                },
                 matchResult = null,
                 screen = GameScreen.GAMEPLAY,
                 errorMessage = null,
             )
         }
-        waveBannerTimerSec = 2.6f
+        waveBannerTimerSec = 2.8f
     }
 
     fun joinDiscoveredRoom(room: DiscoveredRoom) {
@@ -550,6 +654,11 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
         joyInputY = y.coerceIn(-1f, 1f)
     }
 
+    fun setAimButtonInput(yawDir: Float, pitchDir: Float) {
+        aimBtnYaw = yawDir.coerceIn(-1f, 1f)
+        aimBtnPitch = pitchDir.coerceIn(-1f, 1f)
+    }
+
     fun onTouchLookDelta(deltaX: Float, deltaY: Float) {
         val sens = _uiState.value.settings.lookSensitivity * 0.22f
         arManager.applyTouchLook(deltaX * sens, -deltaY * sens)
@@ -712,22 +821,23 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
     fun setSettingsDialogVisible(visible: Boolean) = _uiState.update { it.copy(showSettingsDialog = visible) }
 
     fun updateSettings(updated: ArenaSettings) {
-        arManager.useGyro = updated.useGyroTracking
+        val sanitized = updated.copy(useGyroTracking = false)
+        arManager.useGyro = false
         _uiState.update { s ->
             s.copy(
-                settings = updated,
-                activeBackground = if (s.canChangeBackground) updated.selectedBackground else s.activeBackground,
+                settings = sanitized,
+                activeBackground = if (s.canChangeBackground) sanitized.selectedBackground else s.activeBackground,
                 players = s.players.map { p ->
-                    if (p.id == s.localPlayerId) p.copy(name = updated.playerName, appearance = updated.appearance) else p
+                    if (p.id == s.localPlayerId) p.copy(name = sanitized.playerName, appearance = sanitized.appearance) else p
                 },
                 viewTelemetry = s.viewTelemetry.copy(trackingQuality = arManager.getTrackingQuality()),
             )
         }
-        viewModelScope.launch { settingsRepo.updateSettings(updated) }
+        viewModelScope.launch { settingsRepo.updateSettings(sanitized) }
         if (_uiState.value.networkRole == NetworkRole.HOST) {
             networkManager.broadcastToClients(
                 NetworkProtocol.encodeSimple(NetworkProtocol.TYPE_MAP_CHANGE) {
-                    put("bg", updated.selectedBackground.name)
+                    put("bg", sanitized.selectedBackground.name)
                 },
             )
             broadcastSnapshotNow()
@@ -1182,8 +1292,13 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
     }
 
     private fun tickGameplay(state: GameUiState, dt: Float) {
-        if (state.isSoloGameOver) return
+        if (state.isSoloGameOver || state.isFinalBossVictory) return
         matchElapsedSec += dt
+        if (aimBtnYaw != 0f || aimBtnPitch != 0f) {
+            val aimSpeedYaw = 92f * state.settings.lookSensitivity
+            val aimSpeedPitch = 56f * state.settings.lookSensitivity
+            arManager.applyTouchLook(aimBtnYaw * aimSpeedYaw * dt, aimBtnPitch * aimSpeedPitch * dt)
+        }
         val yaw = arManager.getRelativeYawDeg()
         val pitch = arManager.getRelativePitchDeg()
 
@@ -1272,6 +1387,15 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             lastThreatLevel = sim.threatLevel
         }
 
+        if (sim.bossDefeatedThisStep && isWaveMode) {
+            val rankMsg = recordRankWin()
+            _uiState.update { it.copy(bannerMessage = "LEADER DEFEATED! $rankMsg") }
+        }
+        if (isWaveMode) {
+            val localScoreNow = sim.players.firstOrNull { it.id == state.localPlayerId }?.score ?: 0
+            updateSoloBestRecords(sim.waveNumber, localScoreNow)
+        }
+
         if (sim.soloPlayerDied) triggerHaptic(120L)
         else if (sim.localTookDamage) triggerHaptic(55L)
         if (sim.localHitWasCrit) triggerHaptic(65L)
@@ -1280,18 +1404,19 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             val word = if (sim.soloLivesRemaining == 1) "LIFE" else "LIVES"
             "LIFE LOST • ${sim.soloLivesRemaining} $word LEFT"
         } else null
-        val threatUpBanner = if (threatIncreased && !sim.isSoloGameOver) {
+        val threatUpBanner = if (threatIncreased && !sim.isSoloGameOver && !sim.isFinalBossVictory) {
             "THREAT LV.${sim.threatLevel} • ENEMY ATTACK UP (DMG ${sim.aiDamageCurrent})!"
         } else null
         val announcementBanner = when {
+            sim.isFinalBossVictory -> "CHAMPION! LEVEL 100 DEFEATED!"
             sim.isSoloGameOver -> "GAME OVER"
             lifeLostBanner != null -> lifeLostBanner
-            threatUpBanner != null -> threatUpBanner
             sim.newWaveBanner != null -> sim.newWaveBanner
+            threatUpBanner != null -> threatUpBanner
             else -> null
         }
         if (announcementBanner != null) {
-            waveBannerTimerSec = 2.6f
+            waveBannerTimerSec = 2.8f
         } else {
             waveBannerTimerSec = (waveBannerTimerSec - dt).coerceAtLeast(0f)
         }
@@ -1313,6 +1438,8 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
                 totalWaveKills = sim.totalWaveKills,
                 soloLivesRemaining = sim.soloLivesRemaining,
                 isSoloGameOver = sim.isSoloGameOver,
+                isBossLevel = sim.isBossLevel,
+                isFinalBossVictory = sim.isFinalBossVictory,
                 threatLevel = sim.threatLevel,
                 aiDamageCurrent = sim.aiDamageCurrent,
                 soloElapsedSec = if (isWaveMode) matchElapsedSec.toInt() else 0,
@@ -1344,7 +1471,21 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
     private fun finishMatch() {
         val state = _uiState.value
         val isSolo = state.networkRole == NetworkRole.SOLO_ARENA
+        val isChampion = isSolo && state.isFinalBossVictory
         val localPlayer = state.localPlayer
+        val rankMsg = when {
+            isChampion -> recordRankWin()
+            isSolo && state.isSoloGameOver -> recordRankLoss()
+            !isSolo -> {
+                val winner = teamManager.determineWinner(state.alphaScore, state.omegaScore)
+                when {
+                    winner == Team.UNASSIGNED -> "DRAW • RANK UNCHANGED"
+                    winner == (localPlayer?.team ?: Team.ALPHA) -> recordRankWin()
+                    else -> recordRankLoss()
+                }
+            }
+            else -> null
+        }
         val summary = matchManager.buildSummary(
             mode = state.selectedMode,
             alphaScore = state.alphaScore,
@@ -1353,10 +1494,12 @@ class GameManager(application: Application) : AndroidViewModel(application), Net
             timeRemainingSec = state.matchTimeRemainingSec,
             isSoloMode = isSolo,
             isGameOver = isSolo && state.isSoloGameOver,
+            isChampionVictory = isChampion,
             waveReached = state.waveNumber,
             soloKills = if (isSolo) state.totalWaveKills else (localPlayer?.kills ?: 0),
             soloScore = localPlayer?.score ?: 0,
             durationOverrideSec = if (isSolo) matchElapsedSec.toInt().coerceAtLeast(1) else null,
+            rankUpdateMessage = rankMsg,
         )
         _uiState.update {
             it.copy(isMatchActive = false, screen = GameScreen.MATCH_RESULT, matchResult = summary)

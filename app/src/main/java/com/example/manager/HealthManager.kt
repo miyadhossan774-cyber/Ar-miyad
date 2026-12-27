@@ -37,7 +37,7 @@ class HealthManager {
         // Headshot ALWAYS deals full 200 HP damage (instant KO as requested).
         val absorbed = victim.shieldActive && zone != HitZone.HEAD
         val finalDamage = when {
-            zone == HitZone.HEAD -> PlayerState.MAX_HEALTH
+            zone == HitZone.HEAD -> overrideDamage ?: PlayerState.MAX_HEALTH
             absorbed -> max(10, (baseDamage * 0.5f).roundToInt())
             else -> baseDamage
         }

@@ -27,17 +27,21 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,15 +55,21 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.model.ArenaBackground
 import com.example.model.GameMode
 import com.example.model.GameUiState
 import com.example.model.PlayerActionAnim
+import com.example.model.RankTier
 import com.example.ui.components.ArenaBackgroundBackdrop
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TacticalButton
@@ -67,12 +77,15 @@ import com.example.ui.components.TacticalPanel
 import com.example.ui.components.drawAnimeCharacter
 import com.example.ui.theme.AlphaCyan
 import com.example.ui.theme.ArenaPanel
+import com.example.ui.theme.ArenaPanelSolid
 import com.example.ui.theme.ArenaVoid
 import com.example.ui.theme.BeaconGold
+import com.example.ui.theme.HealthCrit
 import com.example.ui.theme.HealthGreen
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.OmegaCoral
+import java.io.File
 import kotlin.math.PI
 
 @Composable
@@ -142,7 +155,7 @@ fun LaunchScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StatusPill("ANIME ARENA • NO CAMERA", AlphaCyan)
+                StatusPill("ANIME ARENA • LEVEL 100", AlphaCyan)
                 StatusPill("LAN • WI-FI & HOTSPOT", HealthGreen, icon = Icons.Default.Wifi)
             }
 
@@ -163,7 +176,7 @@ fun LaunchScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "6 MAPS  •  CUSTOM ANIME HEROES  •  HEADSHOT 200 HP",
+                    text = "6 MAPS  •  CUSTOM ANIME HEROES  •  RANK & BOSSES",
                     style = MaterialTheme.typography.labelMedium,
                     color = AlphaCyan,
                     maxLines = 1,
@@ -192,6 +205,8 @@ fun MainMenuScreen(
     onSoloArena: () -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenBackgrounds: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenHudCustomize: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val infinite = rememberInfiniteTransition(label = "menu_hero")
@@ -204,6 +219,9 @@ fun MainMenuScreen(
         ),
         label = "phase",
     )
+    val rank = state.settings.rank
+    val rankColor = Color(rank.tier.colorHex)
+    val avatarPath = state.settings.profileAvatarPath
 
     Box(modifier = Modifier.fillMaxSize()) {
         HeroBackdrop(background = state.activeBackground)
@@ -215,23 +233,65 @@ fun MainMenuScreen(
                 .padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top Bar
+            // Top Bar: Profile Avatar + Rank Badge | Maps / Outfit / Buttons / Settings
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
-                    Text(
-                        text = state.settings.playerName,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = InkPrimary,
-                    )
-                    Text(
-                        text = "MAP: ${state.activeBackground.displayName}  •  IP ${state.localIpAddress}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AlphaCyan,
-                    )
+                Row(
+                    modifier = Modifier
+                        .clip(CutCornerShape(10.dp))
+                        .background(ArenaPanel.copy(alpha = 0.72f))
+                        .border(1.dp, rankColor.copy(alpha = 0.65f), CutCornerShape(10.dp))
+                        .testTag("menu_profile_chip")
+                        .clickable(onClick = onOpenProfile)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(ArenaPanelSolid)
+                            .border(2.dp, rankColor, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (avatarPath != null && File(avatarPath).exists()) {
+                            AsyncImage(
+                                model = File(avatarPath),
+                                contentDescription = "Player profile photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(Icons.Default.Person, contentDescription = "Open profile", tint = AlphaCyan, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = state.settings.playerName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkPrimary,
+                            maxLines = 1,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = if (rank.tier == RankTier.LEGEND) "LEGEND ★${rank.stars}" else rank.tier.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = rankColor,
+                            )
+                            Text(
+                                text = "• BEST LV.${state.settings.bestSoloLevel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AlphaCyan,
+                            )
+                        }
+                    }
                 }
 
                 Row(
@@ -239,8 +299,15 @@ fun MainMenuScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StatusPill(
-                        label = "MAPS",
+                        label = "BUTTONS",
                         dotColor = BeaconGold,
+                        icon = Icons.Default.Tune,
+                        onClick = onOpenHudCustomize,
+                        modifier = Modifier.testTag("menu_hud_customize_pill"),
+                    )
+                    StatusPill(
+                        label = "MAPS",
+                        dotColor = AlphaCyan,
                         icon = Icons.Default.Image,
                         onClick = onOpenBackgrounds,
                         modifier = Modifier.testTag("menu_backgrounds_pill"),
@@ -331,7 +398,7 @@ fun MainMenuScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         TacticalButton(
-                            text = "SOLO PLAY",
+                            text = "SOLO 1-100",
                             onClick = onSoloArena,
                             icon = Icons.Default.SportsEsports,
                             accent = HealthGreen,
@@ -340,13 +407,13 @@ fun MainMenuScreen(
                             testTag = "menu_solo_button",
                         )
                         TacticalButton(
-                            text = "CUSTOMIZE",
-                            onClick = onOpenCustomize,
-                            icon = Icons.Default.Checkroom,
+                            text = "PROFILE",
+                            onClick = onOpenProfile,
+                            icon = Icons.Default.EmojiEvents,
                             accent = BeaconGold,
                             filled = false,
                             modifier = Modifier.weight(1f),
-                            testTag = "menu_customize_button",
+                            testTag = "menu_profile_button",
                         )
                     }
                 }
@@ -359,15 +426,101 @@ fun MainMenuScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "HEADSHOT: 200 HP KO  •  BODY: 30  •  ARM / LEG: 25",
+                    text = "HEAD: 200 KO  •  BODY: 30  •  ARM/LEG: 25  •  WIN = RANK UP",
                     style = MaterialTheme.typography.labelSmall,
                     color = BeaconGold,
                 )
                 Text(
-                    text = "1v1  •  2v2  •  4v4  •  CUSTOM (12 MAX)",
+                    text = "IP ${state.localIpAddress}  •  MAP: ${state.activeBackground.displayName}",
                     style = MaterialTheme.typography.labelSmall,
                     color = InkSecondary,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun SoloChallengeIntroDialog(
+    bestLevel: Int,
+    onStartLevel1: () -> Unit,
+    onContinueBest: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        TacticalPanel(
+            borderColor = BeaconGold,
+            backgroundColor = ArenaVoid.copy(alpha = 0.96f),
+            modifier = Modifier.width(540.dp).padding(16.dp).testTag("solo_challenge_dialog"),
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EmojiEvents,
+                    contentDescription = "Level 100 Challenge",
+                    tint = BeaconGold,
+                    modifier = Modifier.size(44.dp),
+                )
+                Text(
+                    text = "LEVEL 100 CHALLENGE!",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = BeaconGold,
+                    textAlign = TextAlign.Center,
+                )
+                Text(
+                    text = "পারবে কি LEVEL 100-এ পৌঁছাতে? প্রতি ৫ লেভেলে আসছে বড় ANIME LEADER, আর LEVEL 100-এ অপেক্ষা করছে সর্বশক্তিমান FINAL BOSS!",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = InkPrimary,
+                    textAlign = TextAlign.Center,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CutCornerShape(6.dp))
+                        .background(ArenaPanelSolid)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Text("3 LIVES", style = MaterialTheme.typography.labelLarge, color = HealthCrit)
+                    Text("BOSS EVERY 5 LVL", style = MaterialTheme.typography.labelLarge, color = BeaconGold)
+                    Text("LV.100 OVERLORD", style = MaterialTheme.typography.labelLarge, color = OmegaCoral)
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                ) {
+                    TacticalButton(
+                        text = "CANCEL",
+                        onClick = onDismiss,
+                        accent = OmegaCoral,
+                        filled = false,
+                        testTag = "challenge_cancel_button",
+                    )
+                    if (bestLevel > 1) {
+                        TacticalButton(
+                            text = "CONTINUE LV.$bestLevel",
+                            onClick = onContinueBest,
+                            icon = Icons.Default.PlayArrow,
+                            accent = AlphaCyan,
+                            filled = false,
+                            testTag = "challenge_continue_button",
+                        )
+                    }
+                    TacticalButton(
+                        text = "START LV.1",
+                        onClick = onStartLevel1,
+                        icon = Icons.Default.PlayArrow,
+                        accent = HealthGreen,
+                        testTag = "challenge_start_button",
+                    )
+                }
             }
         }
     }

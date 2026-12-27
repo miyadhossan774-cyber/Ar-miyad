@@ -47,7 +47,7 @@ class ARManager(context: Context) : SensorEventListener {
     private var smoothedPitchDeg = 0f
     private var sensorSamples = 0
 
-    var useGyro: Boolean = true
+    var useGyro: Boolean = false
     var anchorOffsetYawDeg: Float = 0f
         private set
     var anchorOffsetPitchDeg: Float = 0f
@@ -57,13 +57,12 @@ class ARManager(context: Context) : SensorEventListener {
     var manualPitchOffsetDeg: Float = 0f
         private set
 
-    fun hasGyroscopeSensor(): Boolean = rotationSensor != null
+    fun hasGyroscopeSensor(): Boolean = false
 
     fun startTracking() {
-        if (isTrackingActive) return
-        val sensor = rotationSensor ?: return
-        sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
-        isTrackingActive = true
+        // Phone-tilt / gyroscope aiming is intentionally disabled.
+        // Aiming uses dedicated Aim buttons and side-screen finger swipe only.
+        stopTracking()
     }
 
     fun stopTracking() {
@@ -73,32 +72,7 @@ class ARManager(context: Context) : SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (!useGyro) return
-        if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR &&
-            event.sensor.type != Sensor.TYPE_GAME_ROTATION_VECTOR
-        ) return
-
-        SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-        val rotation = displayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_90
-
-        val (axisX, axisY) = when (rotation) {
-            Surface.ROTATION_0 -> SensorManager.AXIS_X to SensorManager.AXIS_Z
-            Surface.ROTATION_90 -> SensorManager.AXIS_Z to SensorManager.AXIS_MINUS_X
-            Surface.ROTATION_180 -> SensorManager.AXIS_MINUS_X to SensorManager.AXIS_MINUS_Z
-            Surface.ROTATION_270 -> SensorManager.AXIS_MINUS_Z to SensorManager.AXIS_X
-            else -> SensorManager.AXIS_Z to SensorManager.AXIS_MINUS_X
-        }
-        SensorManager.remapCoordinateSystem(rotationMatrix, axisX, axisY, remappedMatrix)
-        SensorManager.getOrientation(remappedMatrix, orientationAngles)
-
-        rawYawDeg = Math.toDegrees(orientationAngles[0].toDouble()).toFloat()
-        rawPitchDeg = (-Math.toDegrees(orientationAngles[1].toDouble()).toFloat()).coerceIn(-45f, 45f)
-        rawRollDeg = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
-
-        val alpha = if (sensorSamples < 5) 1f else 0.16f
-        smoothedYawDeg = lerpAngleDeg(smoothedYawDeg, rawYawDeg, alpha)
-        smoothedPitchDeg = smoothedPitchDeg + (rawPitchDeg - smoothedPitchDeg) * alpha
-        sensorSamples++
+        // Intentionally ignored so moving the phone never shifts the player's aim.
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -109,34 +83,19 @@ class ARManager(context: Context) : SensorEventListener {
     }
 
     fun recenterView() {
-        anchorOffsetYawDeg = smoothedYawDeg
-        anchorOffsetPitchDeg = smoothedPitchDeg
+        anchorOffsetYawDeg = 0f
+        anchorOffsetPitchDeg = 0f
         manualYawOffsetDeg = 0f
         manualPitchOffsetDeg = 0f
     }
 
-    fun getRelativeYawDeg(): Float {
-        val gyroPart = if (useGyro && hasGyroscopeSensor()) {
-            normalizeAngleDeg(smoothedYawDeg - anchorOffsetYawDeg)
-        } else 0f
-        return normalizeAngleDeg(gyroPart + manualYawOffsetDeg)
-    }
+    fun getRelativeYawDeg(): Float = normalizeAngleDeg(manualYawOffsetDeg)
 
-    fun getRelativePitchDeg(): Float {
-        val gyroPart = if (useGyro && hasGyroscopeSensor()) {
-            (smoothedPitchDeg - anchorOffsetPitchDeg).coerceIn(-35f, 35f)
-        } else 0f
-        return (gyroPart + manualPitchOffsetDeg).coerceIn(-35f, 35f)
-    }
+    fun getRelativePitchDeg(): Float = manualPitchOffsetDeg.coerceIn(-30f, 30f)
 
-    fun getRollDeg(): Float = if (useGyro && hasGyroscopeSensor()) {
-        rawRollDeg.coerceIn(-20f, 20f)
-    } else 0f
+    fun getRollDeg(): Float = 0f
 
-    fun getTrackingQuality(): TrackingQuality = when {
-        useGyro && hasGyroscopeSensor() -> TrackingQuality.LOCKED
-        else -> TrackingQuality.TOUCH
-    }
+    fun getTrackingQuality(): TrackingQuality = TrackingQuality.TOUCH
 
     companion object {
         const val CAMERA_EYE_HEIGHT = 1.55f

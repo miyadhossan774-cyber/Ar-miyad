@@ -41,17 +41,29 @@ class PlayerManager {
             val rightX = cos(yawRad).toFloat()
             val rightZ = -sin(yawRad).toFloat()
 
-            val moveDx = (forwardX * clampedY + rightX * clampedX) * MOVE_SPEED_MPS * deltaSec
-            val moveDz = (forwardZ * clampedY + rightZ * clampedX) * MOVE_SPEED_MPS * deltaSec
+            val totalDx = (forwardX * clampedY + rightX * clampedX) * MOVE_SPEED_MPS * deltaSec
+            val totalDz = (forwardZ * clampedY + rightZ * clampedX) * MOVE_SPEED_MPS * deltaSec
 
-            val candX = (player.x + moveDx).coerceIn(-ARENA_HALF_EXTENT, ARENA_HALF_EXTENT)
-            if (!collidesWithObstacle(candX, player.z, obstacles)) {
-                nextX = candX
+            // Sub-stepped sweep ensures nobody can EVER pass through any wall even on frame spikes
+            val subSteps = 4
+            val stepDx = totalDx / subSteps
+            val stepDz = totalDz / subSteps
+            repeat(subSteps) {
+                val candX = (nextX + stepDx).coerceIn(-ARENA_HALF_EXTENT + PLAYER_RADIUS, ARENA_HALF_EXTENT - PLAYER_RADIUS)
+                if (!collidesWithObstacle(candX, nextZ, obstacles)) {
+                    nextX = candX
+                }
+                val candZ = (nextZ + stepDz).coerceIn(-ARENA_HALF_EXTENT + PLAYER_RADIUS, ARENA_HALF_EXTENT - PLAYER_RADIUS)
+                if (!collidesWithObstacle(nextX, candZ, obstacles)) {
+                    nextZ = candZ
+                }
             }
-            val candZ = (player.z + moveDz).coerceIn(-ARENA_HALF_EXTENT, ARENA_HALF_EXTENT)
-            if (!collidesWithObstacle(nextX, candZ, obstacles)) {
-                nextZ = candZ
-            }
+        }
+
+        // Extra safety check: if ever overlapping a wall, stay at last valid position
+        if (collidesWithObstacle(nextX, nextZ, obstacles) && !collidesWithObstacle(player.x, player.z, obstacles)) {
+            nextX = player.x
+            nextZ = player.z
         }
 
         val nextAnim = when {
